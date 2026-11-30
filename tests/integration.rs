@@ -14,9 +14,10 @@ use utils::{
     AuthExpectedResult,
 };
 use utils::{
-    get_valkey_client, start_server_with_module, wait_for_client_connection_count,
-    wait_for_event_count, wait_for_event_count_greater_than, wait_for_file_contents,
-    wait_for_master_link_state, wait_for_repl_async_load_events, wait_for_replica_change_events,
+    get_valkey_client, module_load_is_refused, start_server_with_module,
+    start_server_with_module_args, wait_for_client_connection_count, wait_for_event_count,
+    wait_for_event_count_greater_than, wait_for_file_contents, wait_for_master_link_state,
+    wait_for_repl_async_load_events, wait_for_replica_change_events,
 };
 
 const FAILED_TO_CONNECT_TO_SERVER: &str = "failed to connect to server";
@@ -780,6 +781,45 @@ fn test_client_change_event() -> Result<()> {
     drop(client2);
 
     wait_for_client_connection_count(server.client(), 1)?;
+
+    Ok(())
+}
+
+#[test]
+fn test_configuration_from_module_args() -> Result<()> {
+    let server = start_server_with_module_args(
+        "configuration",
+        &[
+            "i64",
+            "1000",
+            "valkey_string",
+            "from-args",
+            "atomic_bool",
+            "no",
+        ],
+    )?;
+    let config_get = |config: &str| -> Result<String> {
+        let mut res: std::collections::HashMap<String, String> = glide::cmd("config")
+            .arg(&["get", config])
+            .query(server.client())
+            .with_context(|| "failed to run config get")?;
+        res.remove(config)
+            .with_context(|| format!("CONFIG GET did not return {config}"))
+    };
+    assert_eq!(config_get("configuration.i64")?, "1000");
+    assert_eq!(config_get("configuration.valkey_string")?, "from-args");
+    assert_eq!(config_get("configuration.atomic_bool")?, "no");
+    drop(server);
+
+    // Outside the config's range (0..=1000).
+    assert!(module_load_is_refused("configuration", &["i64", "1001"])?);
+    assert!(module_load_is_refused(
+        "configuration",
+        &["atomic_i64", "-1"]
+    )?);
+    // An unknown name, and a name with no value.
+    assert!(module_load_is_refused("configuration", &["i46", "10"])?);
+    assert!(module_load_is_refused("configuration", &["i64"])?);
 
     Ok(())
 }
