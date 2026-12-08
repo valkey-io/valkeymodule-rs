@@ -356,6 +356,13 @@ macro_rules! valkey_module {
                     $(
                         let default = if $use_module_args {
                             match get_i64_default_config_value(&args, $i64_configuration_name, $i64_default) {
+                                Ok(v) if v < $i64_min || v > $i64_max => {
+                                    context.log_warning(&format!(
+                                        "{} must be between {} and {} inclusive, got {v}",
+                                        $i64_configuration_name, $i64_min, $i64_max
+                                    ));
+                                    return raw::Status::Err as c_int;
+                                }
                                 Ok(v) => v,
                                 Err(e) => {
                                     context.log_warning(&format!("{e}"));
@@ -443,6 +450,21 @@ macro_rules! valkey_module {
                             register_enum_configuration(&context, $enum_configuration_name, $enum_configuration_val, default.clone(), $enum_flags_options, $enum_on_changed, None);
                         }
                     )*
+                )?
+                let _config_names: &[&str] = &[
+                    $($($i64_configuration_name,)*)?
+                    $($($string_configuration_name,)*)?
+                    $($($bool_configuration_name,)*)?
+                    $($($enum_configuration_name,)*)?
+                ];
+                $(
+                    if $use_module_args {
+                        for name in args.iter().step_by(2) {
+                            if !_config_names.iter().any(|n| n.as_bytes() == name.as_slice()) {
+                                context.log_warning(&format!("Unknown module argument: {}", name));
+                            }
+                        }
+                    }
                 )?
                 raw::RedisModule_LoadConfigs.unwrap()(ctx);
 

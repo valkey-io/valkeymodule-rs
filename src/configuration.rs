@@ -425,7 +425,16 @@ pub fn get_bool_default_config_value(
     name: &str,
     default: bool,
 ) -> Result<bool, ValkeyError> {
-    find_config_value(args, name).map_or(Ok(default), |arg| Ok(arg.try_as_str()? == "yes"))
+    find_config_value(args, name).map_or(Ok(default), |arg| {
+        // Same rule as core's yesnotoi.
+        match arg.try_as_str()?.to_ascii_lowercase().as_str() {
+            "yes" => Ok(true),
+            "no" => Ok(false),
+            _ => Err(ValkeyError::String(format!(
+                "{name} must be 'yes' or 'no', got '{arg}'"
+            ))),
+        }
+    })
 }
 
 extern "C" fn enum_configuration_set<
