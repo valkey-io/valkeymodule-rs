@@ -98,6 +98,10 @@ pub fn save_long_double(io: &mut raw::RedisModuleIO, value: LongDouble) -> Valke
 }
 
 /// Read one value written by the module API's `SaveLongDouble`, including from C.
+///
+/// Set [`raw::ModuleOptions::HANDLE_IO_ERRORS`] with [`Context::set_module_options`]
+/// during initialization. Otherwise the server may abort on a read error before
+/// this function can return `Err`. All module loaders must handle I/O errors.
 pub fn load_long_double(io: &mut raw::RedisModuleIO) -> ValkeyResult<LongDouble> {
     // SAFETY: The stream is exclusively borrowed and read supplies native-sized storage.
     LongDouble::read(|out, size| unsafe {

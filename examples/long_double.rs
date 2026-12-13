@@ -83,13 +83,29 @@ fn get(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
     Ok(ValkeyValue::NoReply)
 }
 
+fn init(ctx: &Context, _args: &[ValkeyString]) -> raw::Status {
+    ctx.set_module_options(raw::ModuleOptions::HANDLE_IO_ERRORS);
+    raw::Status::Ok
+}
+
 valkey_module! {
     name: "long_double",
     version: 1,
     allocator: (ValkeyAlloc, ValkeyAlloc),
     data_types: [NUMBER,],
+    init: init,
     commands: [
         ["ld.set", set, "write deny-oom", 1, 1, 1],
         ["ld.get", get, "readonly", 1, 1, 1],
     ],
+}
+
+#[cfg(all(test, feature = "test-shims"))]
+#[test]
+fn loader_receives_io_errors() {
+    let ctx = Context::test();
+    assert_eq!(init(&ctx, &[]), raw::Status::Ok);
+    assert!(ctx
+        .module_options()
+        .contains(raw::ModuleOptions::HANDLE_IO_ERRORS));
 }
