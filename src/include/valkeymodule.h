@@ -796,7 +796,8 @@ typedef enum {
     VALKEYMODULE_ACL_LOG_AUTH = 0, /* Authentication failure */
     VALKEYMODULE_ACL_LOG_CMD,      /* Command authorization failure */
     VALKEYMODULE_ACL_LOG_KEY,      /* Key authorization failure */
-    VALKEYMODULE_ACL_LOG_CHANNEL   /* Channel authorization failure */
+    VALKEYMODULE_ACL_LOG_CHANNEL,  /* Channel authorization failure */
+    VALKEYMODULE_ACL_LOG_DB        /* Database authorization failure */
 } ValkeyModuleACLLogEntryReason;
 
 /* Incomplete structures needed by both the core and modules. */
@@ -1785,6 +1786,15 @@ VALKEYMODULE_API int (*ValkeyModule_ACLCheckKeyPermissions)(ValkeyModuleUser *us
 VALKEYMODULE_API int (*ValkeyModule_ACLCheckChannelPermissions)(ValkeyModuleUser *user,
                                                                 ValkeyModuleString *ch,
                                                                 int literal) VALKEYMODULE_ATTR;
+VALKEYMODULE_API int (*ValkeyModule_ACLCheckPermissions)(ValkeyModuleUser *user,
+                                                         ValkeyModuleString **argv,
+                                                         int argc,
+                                                         int dbid,
+                                                         ValkeyModuleACLLogEntryReason *denial_reason) VALKEYMODULE_ATTR;
+VALKEYMODULE_API int (*ValkeyModule_ACLCheckKeyPrefixPermissions)(ValkeyModuleUser *user,
+                                                                  const char *key,
+                                                                  size_t len,
+                                                                  unsigned int flags) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_ACLAddLogEntry)(ValkeyModuleCtx *ctx,
                                                      ValkeyModuleUser *user,
                                                      ValkeyModuleString *object,
@@ -2232,6 +2242,8 @@ static void ValkeyModule_InitAPI(ValkeyModuleCtx *ctx) {
     VALKEYMODULE_GET_API(ACLCheckCommandPermissions);
     VALKEYMODULE_GET_API(ACLCheckKeyPermissions);
     VALKEYMODULE_GET_API(ACLCheckChannelPermissions);
+    VALKEYMODULE_GET_API(ACLCheckPermissions);
+    VALKEYMODULE_GET_API(ACLCheckKeyPrefixPermissions);
     VALKEYMODULE_GET_API(ACLAddLogEntry);
     VALKEYMODULE_GET_API(ACLAddLogEntryByUserName);
     VALKEYMODULE_GET_API(DeauthenticateAndCloseClient);
