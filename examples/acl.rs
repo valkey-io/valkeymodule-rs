@@ -31,7 +31,7 @@ fn acl_check_result(res: Result<(), AclCheckError>) -> ValkeyResult {
 
 /// verify_command_access_for_user <user> <dbid> <command> [arg ...]
 fn verify_command_access_for_user(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
-    if args.len() < 3 {
+    if args.len() < 4 {
         return Err(ValkeyError::WrongArity);
     }
     let mut args = args.into_iter().skip(1);
