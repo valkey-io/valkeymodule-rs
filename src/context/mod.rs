@@ -718,6 +718,35 @@ impl Context {
         unsafe { raw::notify_keyspace_event(self.ctx, event_type, event, keyname) }
     }
 
+    /// Count resident bytes allocated outside Valkey toward `used_memory` and
+    /// `maxmemory`. This allocates nothing. Match each successful call with
+    /// [`Self::decr_external_memory`] for the same size when the memory is released.
+    ///
+    /// Returns an error if the API is unavailable or the total would overflow.
+    pub fn incr_external_memory(&self, bytes: usize) -> ValkeyResult<()> {
+        // SAFETY: Module initialization fixes the optional API pointer before
+        // callbacks run. The function takes only a size_t and retains no pointers.
+        unsafe {
+            let incr = raw::ValkeyModule_IncrExternalMemory.ok_or(ValkeyError::Str(
+                "API ValkeyModule_IncrExternalMemory is not available",
+            ))?;
+            Status::from(incr(bytes)).into()
+        }
+    }
+
+    /// Stop counting bytes reported by [`Self::incr_external_memory`].
+    /// This does not free memory. Returns an error if the API is unavailable
+    /// or `bytes` exceeds the reported total.
+    pub fn decr_external_memory(&self, bytes: usize) -> ValkeyResult<()> {
+        // SAFETY: As for incr_external_memory, the initialized API takes only a size_t.
+        unsafe {
+            let decr = raw::ValkeyModule_DecrExternalMemory.ok_or(ValkeyError::Str(
+                "API ValkeyModule_DecrExternalMemory is not available",
+            ))?;
+            Status::from(decr(bytes)).into()
+        }
+    }
+
     pub fn current_command_name(&self) -> Result<String, ValkeyError> {
         unsafe {
             match raw::RedisModule_GetCurrentCommandName {
