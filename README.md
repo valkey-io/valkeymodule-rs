@@ -9,6 +9,11 @@ It allows writing Valkey modules in Rust, without needing to use raw pointers or
 
 This repo was forked from [redismodule-rs](https://github.com/RedisLabsModules/redismodule-rs).  We appreciate the contributions of the original authors.  
 
+The [long double example](examples/long_double.rs) shows how to parse, format,
+reply with and persist a native `LongDouble` without rounding through `f64`.
+Precision depends on the target C ABI. Use `raw::save_long_double` and
+`raw::load_long_double` for C-compatible RDB data, not the in-memory bytes.
+
 # Running the example module
 
 1. [Install Rust](https://www.rust-lang.org/tools/install)

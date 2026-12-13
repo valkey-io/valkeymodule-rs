@@ -1268,9 +1268,9 @@ VALKEYMODULE_API ValkeyModuleString *(*ValkeyModule_CreateStringFromULongLong)(V
                                                                                unsigned long long ull)VALKEYMODULE_ATTR;
 VALKEYMODULE_API ValkeyModuleString *(*ValkeyModule_CreateStringFromDouble)(ValkeyModuleCtx *ctx,
                                                                             double d)VALKEYMODULE_ATTR;
-// VALKEYMODULE_API ValkeyModuleString *(*ValkeyModule_CreateStringFromLongDouble)(ValkeyModuleCtx *ctx,
-//                                                                                 long double ld,
-//                                                                                 int humanfriendly)VALKEYMODULE_ATTR;
+VALKEYMODULE_API ValkeyModuleString *(*ValkeyModule_CreateStringFromLongDouble)(ValkeyModuleCtx *ctx,
+                                                                                long double ld,
+                                                                                int humanfriendly)VALKEYMODULE_ATTR;
 VALKEYMODULE_API ValkeyModuleString *(
     *ValkeyModule_CreateStringFromString)(ValkeyModuleCtx *ctx, const ValkeyModuleString *str)VALKEYMODULE_ATTR;
 VALKEYMODULE_API ValkeyModuleString *(
@@ -1308,7 +1308,7 @@ VALKEYMODULE_API int (*ValkeyModule_ReplyWithVerbatimStringType)(ValkeyModuleCtx
                                                                  const char *ext) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_ReplyWithNull)(ValkeyModuleCtx *ctx) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_ReplyWithBool)(ValkeyModuleCtx *ctx, int b) VALKEYMODULE_ATTR;
-// VALKEYMODULE_API int (*ValkeyModule_ReplyWithLongDouble)(ValkeyModuleCtx *ctx, long double d) VALKEYMODULE_ATTR;
+VALKEYMODULE_API int (*ValkeyModule_ReplyWithLongDouble)(ValkeyModuleCtx *ctx, long double d) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_ReplyWithDouble)(ValkeyModuleCtx *ctx, double d) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_ReplyWithBigNumber)(ValkeyModuleCtx *ctx,
                                                         const char *bignum,
@@ -1319,8 +1319,8 @@ VALKEYMODULE_API int (*ValkeyModule_StringToLongLong)(const ValkeyModuleString *
 VALKEYMODULE_API int (*ValkeyModule_StringToULongLong)(const ValkeyModuleString *str,
                                                        unsigned long long *ull) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_StringToDouble)(const ValkeyModuleString *str, double *d) VALKEYMODULE_ATTR;
-// VALKEYMODULE_API int (*ValkeyModule_StringToLongDouble)(const ValkeyModuleString *str,
-//                                                         long double *d) VALKEYMODULE_ATTR;
+VALKEYMODULE_API int (*ValkeyModule_StringToLongDouble)(const ValkeyModuleString *str,
+                                                        long double *d) VALKEYMODULE_ATTR;
 VALKEYMODULE_API int (*ValkeyModule_StringToStreamID)(const ValkeyModuleString *str,
                                                       ValkeyModuleStreamID *id) VALKEYMODULE_ATTR;
 VALKEYMODULE_API void (*ValkeyModule_AutoMemory)(ValkeyModuleCtx *ctx) VALKEYMODULE_ATTR;
@@ -1459,8 +1459,8 @@ VALKEYMODULE_API void (*ValkeyModule_SaveDouble)(ValkeyModuleIO *io, double valu
 VALKEYMODULE_API double (*ValkeyModule_LoadDouble)(ValkeyModuleIO *io) VALKEYMODULE_ATTR;
 VALKEYMODULE_API void (*ValkeyModule_SaveFloat)(ValkeyModuleIO *io, float value) VALKEYMODULE_ATTR;
 VALKEYMODULE_API float (*ValkeyModule_LoadFloat)(ValkeyModuleIO *io) VALKEYMODULE_ATTR;
-// VALKEYMODULE_API void (*ValkeyModule_SaveLongDouble)(ValkeyModuleIO *io, long double value) VALKEYMODULE_ATTR;
-// VALKEYMODULE_API long double (*ValkeyModule_LoadLongDouble)(ValkeyModuleIO *io) VALKEYMODULE_ATTR;
+VALKEYMODULE_API void (*ValkeyModule_SaveLongDouble)(ValkeyModuleIO *io, long double value) VALKEYMODULE_ATTR;
+VALKEYMODULE_API long double (*ValkeyModule_LoadLongDouble)(ValkeyModuleIO *io) VALKEYMODULE_ATTR;
 VALKEYMODULE_API void *(*ValkeyModule_LoadDataTypeFromString)(const ValkeyModuleString *str,
                                                               const ValkeyModuleType *mt)VALKEYMODULE_ATTR;
 VALKEYMODULE_API void *(*ValkeyModule_LoadDataTypeFromStringEncver)(const ValkeyModuleString *str,
@@ -1945,7 +1945,7 @@ static void ValkeyModule_InitAPI(ValkeyModuleCtx *ctx) {
     VALKEYMODULE_GET_API(ReplyWithCallReply);
     VALKEYMODULE_GET_API(ReplyWithDouble);
     VALKEYMODULE_GET_API(ReplyWithBigNumber);
-    // VALKEYMODULE_GET_API(ReplyWithLongDouble);
+    VALKEYMODULE_GET_API(ReplyWithLongDouble);
     VALKEYMODULE_GET_API(GetSelectedDb);
     VALKEYMODULE_GET_API(SelectDb);
     VALKEYMODULE_GET_API(KeyExists);
@@ -1963,7 +1963,7 @@ static void ValkeyModule_InitAPI(ValkeyModuleCtx *ctx) {
     VALKEYMODULE_GET_API(StringToLongLong);
     VALKEYMODULE_GET_API(StringToULongLong);
     VALKEYMODULE_GET_API(StringToDouble);
-    // VALKEYMODULE_GET_API(StringToLongDouble);
+    VALKEYMODULE_GET_API(StringToLongDouble);
     VALKEYMODULE_GET_API(StringToStreamID);
     VALKEYMODULE_GET_API(Call);
     VALKEYMODULE_GET_API(CallReplyProto);
@@ -1988,7 +1988,7 @@ static void ValkeyModule_InitAPI(ValkeyModuleCtx *ctx) {
     VALKEYMODULE_GET_API(CreateStringFromLongLong);
     VALKEYMODULE_GET_API(CreateStringFromULongLong);
     VALKEYMODULE_GET_API(CreateStringFromDouble);
-    // VALKEYMODULE_GET_API(CreateStringFromLongDouble);
+    VALKEYMODULE_GET_API(CreateStringFromLongDouble);
     VALKEYMODULE_GET_API(CreateStringFromString);
     VALKEYMODULE_GET_API(CreateStringFromStreamID);
     VALKEYMODULE_GET_API(CreateStringPrintf);
@@ -2064,8 +2064,8 @@ static void ValkeyModule_InitAPI(ValkeyModuleCtx *ctx) {
     VALKEYMODULE_GET_API(LoadDouble);
     VALKEYMODULE_GET_API(SaveFloat);
     VALKEYMODULE_GET_API(LoadFloat);
-    // VALKEYMODULE_GET_API(SaveLongDouble);
-    // VALKEYMODULE_GET_API(LoadLongDouble);
+    VALKEYMODULE_GET_API(SaveLongDouble);
+    VALKEYMODULE_GET_API(LoadLongDouble);
     VALKEYMODULE_GET_API(SaveDataTypeToString);
     VALKEYMODULE_GET_API(LoadDataTypeFromString);
     VALKEYMODULE_GET_API(LoadDataTypeFromStringEncver);

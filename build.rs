@@ -49,6 +49,7 @@ impl ParseCallbacks for ValkeyModuleCallback {
 fn main() {
     println!("cargo:rerun-if-changed=src/include/redismodule.h");
     println!("cargo:rerun-if-changed=src/include/valkeymodule.h");
+    println!("cargo:rerun-if-changed=src/long_double.c");
     // Share the integration engine matrix with the setup and test scripts.
     // Recompute the default test server whenever the matrix changes.
     println!("cargo:rerun-if-changed=integration-servers.conf");
@@ -112,6 +113,14 @@ fn main() {
         .include("src/include/")
         .compile("valkeymodule");
 
+    let mut shim = cc::Build::new();
+    if use_redis_api {
+        shim.define("USE_REDISMODULE_API", None);
+    }
+    shim.include("src/include")
+        .file("src/long_double.c")
+        .compile("long_double");
+
     let bindings_generator = bindgen::Builder::default();
 
     let bindings = bindings_generator
@@ -119,6 +128,14 @@ fn main() {
         .clang_arg(format!("-D{VM_EXPERIMENTAL_API}"))
         .header("src/include/redismodule.h")
         .header("src/include/valkeymodule.h")
+        .header_contents(
+            "long_double_size.h",
+            "#include <float.h>\n\
+             enum { VALKEY_RS_LONG_DOUBLE_SIZE = sizeof(long double),\n\
+                    VALKEY_RS_LONG_DOUBLE_MANT_DIG = LDBL_MANT_DIG };",
+        )
+        // Only the C shim can call these pointers with the correct ABI.
+        .blocklist_item("(Redis|Valkey)Module_.*LongDouble")
         .allowlist_var("(REDIS|Redis|VALKEY|Valkey).*")
         .blocklist_type("__darwin_.*")
         .allowlist_type("(RedisModule|ValkeyModule).*")
