@@ -618,7 +618,9 @@ fn test_acl_check_command_permissions() -> Result<()> {
     assert!(error.to_string().contains("Invalid arguments"), "{error}");
     let error = check(&["nobody", "0", "get", "app:1"]).expect_err("unknown user");
     assert!(
-        error.to_string().contains("User does not exists"),
+        error
+            .to_string()
+            .contains("User does not exist or is disabled"),
         "{error}"
     );
 

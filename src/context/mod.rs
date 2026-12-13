@@ -846,9 +846,10 @@ impl Context {
     ///
     /// Wraps `ValkeyModule_ACLCheckPermissions`. On denial, the server's reason
     /// (command, key, channel or database) is preserved in [AclCheckError::Denied].
-    /// Malformed input, such as an empty or unknown command or an invalid arity,
-    /// is reported as [AclCheckError::InvalidInput]. When the server does not
-    /// export the API (older servers or `use-redismodule-api` mode),
+    /// Malformed input, such as an empty argument list, an unknown command name
+    /// or an invalid database ID, is reported as [AclCheckError::InvalidInput].
+    /// When the server does not export the API (older servers or
+    /// `use-redismodule-api` mode),
     /// [AclCheckError::Unavailable] is returned and nothing is called.
     pub fn acl_check_permissions(
         &self,
@@ -1087,7 +1088,7 @@ pub enum AclCheckError {
     /// The user does not exist or is disabled.
     UserNotFound,
     /// The server rejected the input as malformed (`EINVAL`), e.g. an unknown
-    /// command, invalid arity or invalid key permission flags.
+    /// command, an invalid database ID or invalid key permission flags.
     InvalidInput,
     /// The ACL rules attached to the user denied the operation (`EACCES`).
     Denied(AclDenialReason),
@@ -1109,7 +1110,7 @@ impl std::fmt::Display for AclCheckError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(api) => write!(f, "{api} is not available on this server"),
-            Self::UserNotFound => f.write_str("User does not exists or disabled"),
+            Self::UserNotFound => f.write_str("User does not exist or is disabled"),
             Self::InvalidInput => f.write_str("Invalid arguments for ACL check"),
             Self::Denied(reason) => write!(f, "User does not have permissions on {reason}"),
             Self::Failed(errno) => write!(f, "ACL check failed (errno {errno})"),
