@@ -117,7 +117,11 @@ pub fn basic_info_command_handler(ctx: &InfoContext, for_crash_report: bool) {
 /// Initialize RedisModuleAPI or ValkeyModuleAPI without register as a module.
 pub fn init_api(ctx: &Context) {
     if use_redis_module_api() {
-        unsafe { Export_RedisModule_InitAPI(ctx.ctx) };
+        // SAFETY: InitAPI sets RedisModule_GetApi before optional lookups.
+        unsafe {
+            Export_RedisModule_InitAPI(ctx.ctx);
+            raw::init_optional_valkey_api();
+        }
     } else {
         unsafe { Export_ValkeyModule_InitAPI(ctx.ctx as *mut raw::ValkeyModuleCtx) };
     }

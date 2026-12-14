@@ -231,6 +231,20 @@ extern "C" {
     ) -> c_int;
 
     pub fn Export_ValkeyModule_InitAPI(ctx: *mut ValkeyModuleCtx) -> c_void;
+
+    pub fn Export_ValkeyModule_InitOptionalAPI(
+        get_api: Option<unsafe extern "C" fn(*const c_char, *mut c_void) -> c_int>,
+    );
+}
+
+/// Resolve optional Valkey-only APIs after Redis API initialization, which
+/// skips Valkey initialization. Unsupported APIs remain unavailable.
+///
+/// # Safety
+/// Call during module initialization, after `RedisModule_GetApi` is set and
+/// before other threads use the optional APIs.
+pub unsafe fn init_optional_valkey_api() {
+    Export_ValkeyModule_InitOptionalAPI(RedisModule_GetApi);
 }
 
 // Helper function to safely check whether the use-redismodule-api feature flag is enabled
