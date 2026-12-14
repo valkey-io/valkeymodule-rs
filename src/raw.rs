@@ -19,6 +19,7 @@ use libc::size_t;
 use num_traits::FromPrimitive;
 
 use crate::error::Error;
+pub use crate::long_double::{load_long_double, save_long_double};
 pub use crate::redisraw::bindings::*;
 use crate::{context::StrCallArgs, Context, ValkeyString};
 use crate::{RedisBuffer, ValkeyError};

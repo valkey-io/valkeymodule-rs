@@ -454,6 +454,55 @@ fn test_string() -> Result<()> {
 }
 
 #[test]
+fn test_long_double() -> Result<()> {
+    let server = start_server_with_module("long_double")?;
+    let client = server.client();
+    let invalid: ValkeyResult<String> = glide::cmd("ld.set").arg(&["n", "abc"]).query(client);
+    assert!(invalid
+        .unwrap_err()
+        .to_string()
+        .contains("invalid long double"));
+
+    let formatted: String = glide::cmd("ld.set").arg(&["n", "-42.125"]).query(client)?;
+    assert_eq!(formatted, "-42.125");
+    let reply: String = glide::cmd("ld.get").arg("n").query(client)?;
+    assert_eq!(reply, formatted);
+
+    // DUMP of longdbl01 v0 saved by a C module with SaveLongDouble(io,
+    // 9007199254740993.0L) on x86-64 Linux, with a version-10 footer and CRC64.
+    let fixture: &[u8] = &[
+        0x07, 0x81, 0x96, 0x89, 0xe0, 0x75, 0xb9, 0x74, 0xd4, 0x00, 0x05, 0xc3, 0x0f, 0x15, 0x04,
+        0x30, 0x78, 0x38, 0x2e, 0x30, 0xe0, 0x02, 0x00, 0x04, 0x34, 0x70, 0x2b, 0x35, 0x30, 0x00,
+        0x0a, 0x00, 0xf7, 0x87, 0x1e, 0xdb, 0xce, 0xe1, 0xce, 0x85,
+    ];
+    glide::cmd("RESTORE")
+        .arg("native")
+        .arg(0)
+        .arg(fixture)
+        .exec(client)?;
+    let native: String = glide::cmd("ld.get").arg("native").query(client)?;
+    let expected = if valkey_module::raw::VALKEY_RS_LONG_DOUBLE_MANT_DIG <= f64::MANTISSA_DIGITS {
+        "9007199254740992"
+    } else {
+        "9007199254740993"
+    };
+    assert_eq!(native, expected);
+    let precise: String = glide::cmd("ld.set")
+        .arg(&["precise", "9007199254740993"])
+        .query(client)?;
+    assert_eq!(precise, expected);
+    let dump: Vec<u8> = glide::cmd("DUMP").arg("precise").query(client)?;
+    glide::cmd("RESTORE")
+        .arg("restored")
+        .arg(0)
+        .arg(dump.as_slice())
+        .exec(client)?;
+    let restored: String = glide::cmd("ld.get").arg("restored").query(client)?;
+    assert_eq!(restored, expected);
+    Ok(())
+}
+
+#[test]
 fn test_scan() -> Result<()> {
     let server = start_server_with_module("scan_keys")?;
 

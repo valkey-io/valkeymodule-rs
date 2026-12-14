@@ -26,6 +26,8 @@ pub mod configuration;
 mod context;
 pub mod key;
 pub mod logging;
+mod long_double;
+pub use long_double::LongDouble;
 mod macros;
 mod utils;
 
