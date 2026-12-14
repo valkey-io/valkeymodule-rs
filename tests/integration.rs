@@ -585,6 +585,116 @@ fn test_verify_acl_on_user() -> Result<()> {
 }
 
 #[test]
+#[cfg(all(
+    feature = "min-valkey-compatibility-version-9-2",
+    not(feature = "use-redismodule-api")
+))]
+fn test_acl_check_command_permissions() -> Result<()> {
+    let server = start_server_with_module("acl")?;
+    let _: String = glide::cmd("ACL")
+        .arg(&[
+            "SETUSER", "bob", "on", "nopass", "resetdbs", "db=0,1", "~app:*", "+get", "+set",
+        ])
+        .query(server.client())?;
+    let check = |args: &[&str]| -> ValkeyResult<String> {
+        glide::cmd("verify_command_access_for_user")
+            .arg(args)
+            .query(server.client())
+    };
+
+    assert_eq!(check(&["bob", "0", "set", "app:1", "v"])?, "OK");
+    assert_eq!(check(&["bob", "1", "get", "app:1"])?, "OK");
+
+    let error = check(&["bob", "2", "get", "app:1"]).expect_err("db 2 is not allowed");
+    assert!(error.to_string().contains("denied by database"), "{error}");
+    let error = check(&["bob", "0", "del", "app:1"]).expect_err("del is not allowed");
+    assert!(error.to_string().contains("denied by command"), "{error}");
+    let error = check(&["bob", "0", "get", "other:1"]).expect_err("key is not allowed");
+    assert!(error.to_string().contains("denied by key"), "{error}");
+
+    let error = check(&["bob", "999", "get", "app:1"]).expect_err("invalid db id");
+    assert!(error.to_string().contains("Invalid arguments"), "{error}");
+    let error = check(&["bob", "0", "no-such-command"]).expect_err("unknown command");
+    assert!(error.to_string().contains("Invalid arguments"), "{error}");
+    let error = check(&["nobody", "0", "get", "app:1"]).expect_err("unknown user");
+    assert!(
+        error
+            .to_string()
+            .contains("User does not exist or is disabled"),
+        "{error}"
+    );
+
+    Ok(())
+}
+
+#[test]
+#[cfg(all(
+    feature = "min-valkey-compatibility-version-9-2",
+    not(feature = "use-redismodule-api")
+))]
+fn test_acl_check_key_prefix_permissions() -> Result<()> {
+    let server = start_server_with_module("acl")?;
+    let _: String = glide::cmd("ACL")
+        .arg(&[
+            "SETUSER",
+            "carol",
+            "on",
+            "nopass",
+            "%R~read:*",
+            "%RW~rw:*",
+            "+@all",
+        ])
+        .query(server.client())?;
+    let check = |prefix: &[u8], mode: &str| -> ValkeyResult<String> {
+        glide::cmd("verify_key_prefix_access_for_user")
+            .arg("carol")
+            .arg(prefix)
+            .arg(mode)
+            .query(server.client())
+    };
+
+    assert_eq!(check(b"read:", "R")?, "OK");
+    assert_eq!(check(b"rw:", "RW")?, "OK");
+    assert_eq!(check(b"rw:\x00\xff", "W")?, "OK");
+
+    let error = check(b"read:", "W").expect_err("read-only prefix must deny writes");
+    assert!(error.to_string().contains("denied by key"), "{error}");
+    let error = check(b"other:", "R").expect_err("unrelated prefix must be denied");
+    assert!(error.to_string().contains("denied by key"), "{error}");
+    let error = check(b"read:", "INVALID").expect_err("invalid flags must be rejected");
+    assert!(error.to_string().contains("Invalid arguments"), "{error}");
+
+    Ok(())
+}
+
+#[test]
+#[cfg(all(
+    feature = "min-valkey-compatibility-version-8-0",
+    not(feature = "min-valkey-compatibility-version-9-0")
+))]
+fn test_acl_check_apis_unavailable() -> Result<()> {
+    let server = start_server_with_module("acl")?;
+
+    let error = glide::cmd("verify_command_access_for_user")
+        .arg(&["default", "0", "get", "x"])
+        .query::<String>(server.client())
+        .expect_err("ACLCheckPermissions should be unavailable on this server");
+    assert!(error
+        .to_string()
+        .contains("ValkeyModule_ACLCheckPermissions is not available"));
+
+    let error = glide::cmd("verify_key_prefix_access_for_user")
+        .arg(&["default", "x", "R"])
+        .query::<String>(server.client())
+        .expect_err("ACLCheckKeyPrefixPermissions should be unavailable on this server");
+    assert!(error
+        .to_string()
+        .contains("ValkeyModule_ACLCheckKeyPrefixPermissions is not available"));
+
+    Ok(())
+}
+
+#[test]
 #[cfg(feature = "min-redis-compatibility-version-7-2")]
 fn test_key_space_notifications() -> Result<()> {
     let server = start_server_with_module("events")?;

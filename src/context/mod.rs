@@ -841,6 +841,96 @@ impl Context {
             .map_err(|_e| ValkeyError::Str("User does not have permissions on key"))
     }
 
+    /// Verify that the given user may run the given command, including the
+    /// command name as the first element of `args`, against the logical database `db_id`.
+    ///
+    /// Wraps `ValkeyModule_ACLCheckPermissions`. On denial, the server's reason
+    /// (command, key, channel or database) is preserved in [AclCheckError::Denied].
+    /// Malformed input, such as an empty argument list, an unknown command name
+    /// or an invalid database ID, is reported as [AclCheckError::InvalidInput].
+    /// When the server does not export the API (older servers or
+    /// `use-redismodule-api` mode),
+    /// [AclCheckError::Unavailable] is returned and nothing is called.
+    pub fn acl_check_permissions(
+        &self,
+        user_name: &ValkeyString,
+        args: &[ValkeyString],
+        db_id: i32,
+    ) -> Result<(), AclCheckError> {
+        // SAFETY: the pointer is only read; it is written once during module API initialization.
+        let check = unsafe { raw::ValkeyModule_ACLCheckPermissions }.ok_or(
+            AclCheckError::Unavailable("ValkeyModule_ACLCheckPermissions"),
+        )?;
+        if args.is_empty() {
+            return Err(AclCheckError::InvalidInput);
+        }
+        let argc = c_int::try_from(args.len()).map_err(|_| AclCheckError::InvalidInput)?;
+        let user = AclUser::from_name(user_name)?;
+        let mut argv: Vec<*mut raw::ValkeyModuleString> = args
+            .iter()
+            .map(|arg| arg.inner.cast::<raw::ValkeyModuleString>())
+            .collect();
+        let mut reason = AclDenialReason::UNSET;
+        nix::errno::Errno::clear();
+        // SAFETY: `user` stays alive until the end of this function, `argv` holds `argc` valid
+        // strings borrowed from `args`, and `reason` is a valid out-pointer. The server does not
+        // retain any of these pointers after the call returns.
+        let status = unsafe {
+            check(
+                user.as_valkey_ptr(),
+                argv.as_mut_ptr(),
+                argc,
+                db_id,
+                &mut reason,
+            )
+        };
+        if status == raw::VALKEYMODULE_OK as c_int {
+            return Ok(());
+        }
+        Err(AclCheckError::from_errno(
+            nix::errno::Errno::last(),
+            AclDenialReason::from_raw(reason),
+        ))
+    }
+
+    /// Verify that the given user has the given permissions on every key that
+    /// starts with the binary-safe `prefix`.
+    ///
+    /// Wraps `ValkeyModule_ACLCheckKeyPrefixPermissions`. Denial is reported as
+    /// [AclCheckError::Denied] with [AclDenialReason::Key], invalid permission
+    /// flags as [AclCheckError::InvalidInput], and a missing server API as
+    /// [AclCheckError::Unavailable].
+    pub fn acl_check_key_prefix_permissions(
+        &self,
+        user_name: &ValkeyString,
+        prefix: &[u8],
+        permissions: &AclPermissions,
+    ) -> Result<(), AclCheckError> {
+        // SAFETY: the pointer is only read; it is written once during module API initialization.
+        let check = unsafe { raw::ValkeyModule_ACLCheckKeyPrefixPermissions }.ok_or(
+            AclCheckError::Unavailable("ValkeyModule_ACLCheckKeyPrefixPermissions"),
+        )?;
+        let user = AclUser::from_name(user_name)?;
+        nix::errno::Errno::clear();
+        // SAFETY: `user` stays alive until the end of this function and `prefix` is a valid
+        // buffer of `prefix.len()` bytes that the server only reads during the call.
+        let status = unsafe {
+            check(
+                user.as_valkey_ptr(),
+                prefix.as_ptr().cast::<c_char>(),
+                prefix.len(),
+                permissions.bits() as std::os::raw::c_uint,
+            )
+        };
+        if status == raw::VALKEYMODULE_OK as c_int {
+            return Ok(());
+        }
+        Err(AclCheckError::from_errno(
+            nix::errno::Errno::last(),
+            AclDenialReason::Key,
+        ))
+    }
+
     api!(
         [RedisModule_AddPostNotificationJob],
         /// When running inside a key space notification callback, it is dangerous and highly discouraged to perform any write
@@ -938,6 +1028,121 @@ bitflags! {
 
         /// User can update existing data inside the key.
         const UPDATE = raw::REDISMODULE_CMD_KEY_UPDATE as c_int;
+    }
+}
+
+/// The ACL rule that denied a permission check, as reported by the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AclDenialReason {
+    /// Authentication failure.
+    Auth,
+    /// The command (or subcommand) is not allowed.
+    Command,
+    /// A key is not allowed.
+    Key,
+    /// A pub/sub channel is not allowed.
+    Channel,
+    /// The logical database is not allowed.
+    Database,
+    /// A reason this crate does not know about, or none was reported.
+    Unknown(u32),
+}
+
+impl AclDenialReason {
+    const UNSET: raw::ValkeyModuleACLLogEntryReason = raw::ValkeyModuleACLLogEntryReason::MAX;
+
+    fn from_raw(reason: raw::ValkeyModuleACLLogEntryReason) -> Self {
+        match reason {
+            raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_AUTH => Self::Auth,
+            raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_CMD => Self::Command,
+            raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_KEY => Self::Key,
+            raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_CHANNEL => Self::Channel,
+            raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_DB => Self::Database,
+            // The C enum's underlying type is platform-defined.
+            #[allow(clippy::unnecessary_cast)]
+            other => Self::Unknown(other as u32),
+        }
+    }
+}
+
+impl std::fmt::Display for AclDenialReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Auth => f.write_str("authentication"),
+            Self::Command => f.write_str("command"),
+            Self::Key => f.write_str("key"),
+            Self::Channel => f.write_str("channel"),
+            Self::Database => f.write_str("database"),
+            Self::Unknown(reason) => write!(f, "unknown resource ({reason})"),
+        }
+    }
+}
+
+/// Error returned by [Context::acl_check_permissions] and
+/// [Context::acl_check_key_prefix_permissions].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AclCheckError {
+    /// The server does not export the named module API, e.g. an older server
+    /// or a module built with the `use-redismodule-api` feature.
+    Unavailable(&'static str),
+    /// The user does not exist or is disabled.
+    UserNotFound,
+    /// The server rejected the input as malformed (`EINVAL`), e.g. an unknown
+    /// command, an invalid database ID or invalid key permission flags.
+    InvalidInput,
+    /// The ACL rules attached to the user denied the operation (`EACCES`).
+    Denied(AclDenialReason),
+    /// The check failed with an `errno` this crate does not recognize.
+    Failed(i32),
+}
+
+impl AclCheckError {
+    fn from_errno(errno: nix::errno::Errno, denial_reason: AclDenialReason) -> Self {
+        match errno {
+            nix::errno::Errno::EINVAL => Self::InvalidInput,
+            nix::errno::Errno::EACCES => Self::Denied(denial_reason),
+            other => Self::Failed(other as i32),
+        }
+    }
+}
+
+impl std::fmt::Display for AclCheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(api) => write!(f, "{api} is not available on this server"),
+            Self::UserNotFound => f.write_str("User does not exist or is disabled"),
+            Self::InvalidInput => f.write_str("Invalid arguments for ACL check"),
+            Self::Denied(reason) => write!(f, "User does not have permissions on {reason}"),
+            Self::Failed(errno) => write!(f, "ACL check failed (errno {errno})"),
+        }
+    }
+}
+
+impl std::error::Error for AclCheckError {}
+
+/// Owns a module user looked up by name and frees it when dropped.
+struct AclUser(*mut raw::RedisModuleUser);
+
+impl AclUser {
+    fn from_name(user_name: &ValkeyString) -> Result<Self, AclCheckError> {
+        // SAFETY: `user_name.inner` is a valid module string for the duration of the call.
+        let user = unsafe { raw::RedisModule_GetModuleUserFromUserName.unwrap()(user_name.inner) };
+        if user.is_null() {
+            return Err(AclCheckError::UserNotFound);
+        }
+        Ok(Self(user))
+    }
+
+    fn as_valkey_ptr(&self) -> *mut raw::ValkeyModuleUser {
+        // The Redis and Valkey module headers declare distinct opaque types for the same server user.
+        self.0.cast()
+    }
+}
+
+impl Drop for AclUser {
+    fn drop(&mut self) {
+        // SAFETY: the user was returned by GetModuleUserFromUserName and is freed exactly once.
+        unsafe { raw::RedisModule_FreeModuleUser.unwrap()(self.0) };
     }
 }
 
@@ -1412,6 +1617,52 @@ bitflags! {
 #[cfg(test)]
 mod tests {
     use super::Context;
+
+    #[test]
+    fn acl_checks_report_unavailable_api_without_calling_it() {
+        use super::{AclCheckError, AclPermissions};
+        use crate::ValkeyString;
+
+        let ctx = Context::test();
+        let user = ValkeyString::test("default");
+        let args = [ValkeyString::test("get"), ValkeyString::test("x")];
+
+        assert_eq!(
+            ctx.acl_check_permissions(&user, &args, 0),
+            Err(AclCheckError::Unavailable(
+                "ValkeyModule_ACLCheckPermissions"
+            ))
+        );
+        assert_eq!(
+            ctx.acl_check_key_prefix_permissions(&user, b"x\0", &AclPermissions::ACCESS),
+            Err(AclCheckError::Unavailable(
+                "ValkeyModule_ACLCheckKeyPrefixPermissions"
+            ))
+        );
+    }
+
+    #[test]
+    fn acl_check_errors_preserve_native_reason() {
+        use super::{AclCheckError, AclDenialReason};
+        use nix::errno::Errno;
+
+        let db = AclDenialReason::from_raw(
+            crate::raw::ValkeyModuleACLLogEntryReason_VALKEYMODULE_ACL_LOG_DB,
+        );
+        assert_eq!(db, AclDenialReason::Database);
+        assert_eq!(
+            AclCheckError::from_errno(Errno::EACCES, db),
+            AclCheckError::Denied(AclDenialReason::Database)
+        );
+        assert_eq!(
+            AclCheckError::from_errno(Errno::EINVAL, db),
+            AclCheckError::InvalidInput
+        );
+        assert_eq!(
+            AclDenialReason::from_raw(AclDenialReason::UNSET),
+            AclDenialReason::Unknown(u32::MAX)
+        );
+    }
 
     #[test]
     fn legal_resp_string_keeps_utf8() {
