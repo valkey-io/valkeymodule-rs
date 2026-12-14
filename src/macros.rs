@@ -293,6 +293,10 @@ macro_rules! valkey_module {
             if status == raw::Status::Err as c_int {
                 return raw::Status::Err as c_int;
             }
+            if raw::use_redis_module_api() {
+                // SAFETY: RedisModule_Init succeeded and set RedisModule_GetApi.
+                unsafe { raw::init_optional_valkey_api() };
+            }
 
             let context = $crate::Context::new(ctx);
             unsafe {
