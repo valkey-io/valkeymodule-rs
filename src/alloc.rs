@@ -71,8 +71,10 @@ unsafe fn server_block(ptr: *mut u8, layout: Layout) -> *mut u8 {
 ///
 /// A block whose layout asks for more than 16-byte alignment (8 on 32-bit
 /// targets) does not start where the server's own block starts. Release it only
-/// through this allocator, never by passing it to `RedisModule_Free`,
-/// `RedisModule_Realloc` or `RedisModule_DefragAlloc`.
+/// through this allocator, and never pass it to a module API function that
+/// expects the start of a block: `RedisModule_Free`, `RedisModule_Realloc`,
+/// `RedisModule_DefragAlloc`, `RedisModule_MallocSize` or
+/// `RedisModule_MallocUsableSize`.
 #[derive(Copy, Clone)]
 pub struct ValkeyAlloc;
 

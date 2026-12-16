@@ -15,6 +15,10 @@ impl Defrag {
 
     /// # Returns a pointer to the new alloction of the data, if no defragmentation was needed a null pointer is returned
     ///
+    /// `ptr` must be the start of a block from the server's allocator. A Rust
+    /// allocation with more than 16-byte alignment (8 on 32-bit targets) is not:
+    /// see [`ValkeyAlloc`](crate::alloc::ValkeyAlloc).
+    ///
     /// # Panics
     ///
     /// Will panic if `RedisModule_DefragAlloc` is missing in redismodule.h
