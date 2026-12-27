@@ -199,6 +199,7 @@ impl Deref for DetachedContextGuard {
 }
 
 impl DetachedContext {
+    /// Logs message text at the given level; printf directives are logged literally.
     pub fn log(&self, level: ValkeyLogLevel, message: &str) {
         let c = self.ctx.load(Ordering::Relaxed);
         crate::logging::log_internal(c, level, message);
@@ -343,6 +344,7 @@ impl Context {
         }
     }
 
+    /// Logs message text at the given level; printf directives are logged literally.
     pub fn log(&self, level: ValkeyLogLevel, message: &str) {
         crate::logging::log_internal(self.ctx, level, message);
     }

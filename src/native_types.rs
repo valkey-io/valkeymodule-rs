@@ -65,12 +65,7 @@ impl ValkeyType {
     }
 }
 
-// TODO: Move to raw
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
+/// Logs a notice message through the safe module logging API.
 pub fn redis_log(ctx: *mut raw::RedisModuleCtx, msg: &str) {
-    let level = CString::new("notice").unwrap(); // FIXME reuse this
-    let msg = CString::new(msg).unwrap();
-    unsafe {
-        raw::RedisModule_Log.unwrap()(ctx, level.as_ptr(), msg.as_ptr());
-    }
+    crate::logging::log_internal(ctx, crate::logging::ValkeyLogLevel::Notice, msg);
 }
