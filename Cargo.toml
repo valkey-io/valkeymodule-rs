@@ -79,6 +79,11 @@ name = "load_unload"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "logging"
+path = "tests/modules/logging.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "ctx_flags"
 crate-type = ["cdylib"]
 

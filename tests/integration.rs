@@ -26,6 +26,52 @@ const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 mod utils;
 
 #[test]
+fn test_literal_log_messages() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("SAVE").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    for expected in [
+        "ordinary logger: 100%% complete",
+        "persistence logger: 100%% complete",
+    ] {
+        assert!(
+            log.contains(expected),
+            "missing {expected:?} in server log:\n{log}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_literal_log_nuls() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("logging.nuls").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    assert!(
+        log.lines()
+            .any(|line| line.ends_with(r"<logging> \0left\0right\0")),
+        "unexpected server log:\n{log}"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_literal_printf_directives() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("logging.format_string").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    assert!(
+        log.lines()
+            .any(|line| line.ends_with("<logging> k_%s_%s_%s_%s_%s_%s")),
+        "unexpected server log:\n{log}"
+    );
+    Ok(())
+}
+
+#[test]
 fn test_hello() -> Result<()> {
     let server = start_server_with_module("hello")?;
 
