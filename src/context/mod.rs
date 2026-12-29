@@ -13,6 +13,7 @@ use crate::raw::{ModuleOptions, Version};
 use crate::redisvalue::ValkeyValueKey;
 #[cfg(any(test, feature = "test-shims"))]
 use crate::test_shims::try_call;
+use crate::utils::{lookup_cstring, registration_cstring};
 use crate::{
     add_info_begin_dict_field, add_info_end_dict_field, add_info_field_double,
     add_info_field_long_long, add_info_field_str, add_info_field_unsigned_long_long, raw, utils,
@@ -24,7 +25,7 @@ use std::ops::Deref;
 
 use std::ffi::CStr;
 
-use self::call_reply::{create_promise_call_reply, CallResult, PromiseCallReply};
+use self::call_reply::{create_promise_call_reply, CallResult, ErrorReply, PromiseCallReply};
 use self::thread_safe::ValkeyLockIndicator;
 
 mod timer;
@@ -133,7 +134,8 @@ impl CallOptionsBuilder {
     /// Construct a CallOption object that can be used to run commands using call_ext
     pub fn build(self) -> CallOptions {
         CallOptions {
-            options: CString::new(self.options).unwrap(), // the data will never contains internal \0 so it is safe to unwrap.
+            options: registration_cstring(self.options.as_str())
+                .expect("every option is a fixed letter"),
         }
     }
 
@@ -144,7 +146,8 @@ impl CallOptionsBuilder {
     pub fn build_blocking(mut self) -> BlockingCallOptions {
         self.add_flag("K");
         BlockingCallOptions {
-            options: CString::new(self.options).unwrap(), // the data will never contains internal \0 so it is safe to unwrap.
+            options: registration_cstring(self.options.as_str())
+                .expect("every option is a fixed letter"),
         }
     }
 }
@@ -409,6 +412,10 @@ impl Context {
         fmt: *const c_char,
         args: T,
     ) -> R {
+        let Some(cmd) = lookup_cstring(command) else {
+            let error = ErrorReply::Message("ERR unknown command: its name holds a NUL".to_owned());
+            return R::from(PromiseCallReply::Resolved(Err(error)));
+        };
         let mut call_args: StrCallArgs = args.into();
         let final_args = call_args.args_mut();
 
@@ -420,7 +427,6 @@ impl Context {
             return R::from(promise);
         }
 
-        let cmd = CString::new(command).unwrap();
         let reply: *mut raw::RedisModuleCallReply = unsafe {
             let p_call = raw::RedisModule_Call.unwrap();
             p_call(
@@ -477,6 +483,7 @@ impl Context {
     /// which garbles non-ASCII text and turns any code point ending in `00` (`'一'`
     /// U+4E00, `'Ā'` U+0100) into a NUL that made `CString::new` panic.
     #[must_use]
+    #[allow(clippy::disallowed_methods)] // Every NUL is replaced first.
     pub fn str_as_legal_resp_string(s: &str) -> CString {
         let bytes = s
             .bytes()
@@ -508,6 +515,7 @@ impl Context {
     }
 
     #[cfg(feature = "min-redis-compatibility-version-7-2")]
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn set_acl_category(
         &self,
         command_name: *const c_char,

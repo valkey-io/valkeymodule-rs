@@ -1,15 +1,11 @@
 use crate::raw;
-use std::ffi::{CStr, CString};
+use crate::utils::display_cstring;
+use std::ffi::CStr;
 use std::ptr;
 use strum_macros::AsRefStr;
 
 const NOT_INITIALISED_MESSAGE: &str = "Valkey module hasn't been initialised.";
 const LOG_MESSAGE_FORMAT: &CStr = c"%s";
-
-fn log_message_cstring(message: &str) -> CString {
-    // A C string cannot contain NUL. Preserve it visibly instead of panicking.
-    CString::new(message.replace('\0', "\\0")).expect("NUL bytes were escaped")
-}
 
 /// [ValkeyLogLevel] is a level of logging which can be used when
 /// logging with Redis. See [raw::RedisModule_Log] and the official
@@ -44,8 +40,8 @@ pub(crate) fn log_internal<L: Into<ValkeyLogLevel>>(
         return;
     }
 
-    let level = CString::new(level.into().as_ref()).unwrap();
-    let message = log_message_cstring(message);
+    let level = display_cstring(level.into().as_ref());
+    let message = display_cstring(message);
     unsafe {
         raw::RedisModule_Log.expect(NOT_INITIALISED_MESSAGE)(
             ctx,
@@ -64,8 +60,8 @@ pub fn log_io_error(io: *mut raw::RedisModuleIO, level: ValkeyLogLevel, message:
     if cfg!(any(test, feature = "test-shims")) {
         return;
     }
-    let level = CString::new(level.as_ref()).unwrap();
-    let message = log_message_cstring(message);
+    let level = display_cstring(level.as_ref());
+    let message = display_cstring(message);
     unsafe {
         raw::RedisModule_LogIOError.expect(NOT_INITIALISED_MESSAGE)(
             io,

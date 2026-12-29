@@ -20,6 +20,11 @@ name = "string"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "binary_strings"
+path = "tests/modules/binary_strings.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "configuration"
 crate-type = ["cdylib"]
 
