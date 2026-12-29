@@ -558,7 +558,7 @@ impl TryFrom<&str> for VerbatimStringFormat {
         }
         let mut res = VerbatimStringFormat::default();
         value.chars().take(3).enumerate().try_for_each(|(i, c)| {
-            if c as u32 >= 127 {
+            if !c.is_ascii() {
                 return Err(ValkeyError::String(
                     "Verbatim format must contains only ASCI values.".to_owned(),
                 ));
@@ -593,8 +593,7 @@ impl<'root> VerbatimStringCallReply<'root> {
         };
         Some((
             std::str::from_utf8(unsafe { slice::from_raw_parts(format as *const u8, FORMAT_LEN) })
-                .ok()
-                .unwrap(),
+                .ok()?,
             unsafe { slice::from_raw_parts(reply_string, len) },
         ))
     }
@@ -855,5 +854,16 @@ impl<'ctx> From<PromiseCallReply<'static, 'ctx>> for CallResult<'static> {
             PromiseCallReply::Resolved(c) => c,
             PromiseCallReply::Future(_) => panic!("Got unexpected future call reply"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VerbatimStringFormat;
+
+    #[test]
+    fn verbatim_format_is_three_ascii_bytes() {
+        assert!(VerbatimStringFormat::try_from("a\x7fb").is_ok());
+        assert!(VerbatimStringFormat::try_from("aé").is_err());
     }
 }

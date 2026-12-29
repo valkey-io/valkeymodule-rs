@@ -1,4 +1,5 @@
 use crate::context::thread_safe::{ValkeyGILGuard, ValkeyLockIndicator};
+use crate::utils::registration_cstring;
 use crate::{raw, CallOptionResp, CallOptionsBuilder, CallResult, ValkeyValue};
 use crate::{Context, ValkeyError, ValkeyString};
 use bitflags::bitflags;
@@ -241,6 +242,18 @@ extern "C" fn i64_configuration_get<T: ConfigurationValue<i64> + 'static>(
     private_data.get_val()
 }
 
+/// `text`, a part of the configuration `name`, as a C string. A NUL is logged, and the caller then
+/// leaves the configuration out.
+fn config_cstring(ctx: &Context, name: &str, text: &str) -> Option<CString> {
+    let text = registration_cstring(text);
+    if text.is_err() {
+        ctx.log_warning(&format!(
+            "The configuration {name:?} is not registered: its name, default or an option holds a NUL byte"
+        ));
+    }
+    text.ok()
+}
+
 pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
     ctx: &Context,
     name: &str,
@@ -252,7 +265,9 @@ pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
 ) {
-    let name = CString::new(name).unwrap();
+    let Some(c_name) = config_cstring(ctx, name, name) else {
+        return;
+    };
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
@@ -262,7 +277,7 @@ pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
     unsafe {
         raw::RedisModule_RegisterNumericConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default,
             flags.bits(),
             min,
@@ -342,8 +357,12 @@ pub fn register_string_configuration<T: ConfigurationValue<ValkeyString>>(
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
 ) {
-    let name = CString::new(name).unwrap();
-    let default = CString::new(default).unwrap();
+    let Some(c_name) = config_cstring(ctx, name, name) else {
+        return;
+    };
+    let Some(default) = config_cstring(ctx, name, default) else {
+        return;
+    };
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
@@ -353,7 +372,7 @@ pub fn register_string_configuration<T: ConfigurationValue<ValkeyString>>(
     unsafe {
         raw::RedisModule_RegisterStringConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default.as_ptr(),
             flags.bits(),
             Some(string_configuration_get::<T>),
@@ -369,7 +388,16 @@ pub fn get_string_default_config_value<'a>(
     name: &str,
     default: &'a str,
 ) -> Result<&'a str, ValkeyError> {
-    find_config_value(args, name).map_or(Ok(default), |arg| arg.try_as_str())
+    find_config_value(args, name).map_or(Ok(default), |arg| {
+        let value = arg.try_as_str()?;
+        // The server takes the default of a string configuration as a C string.
+        if value.contains('\0') {
+            return Err(ValkeyError::String(format!(
+                "The value of '{name}' must not contain a NUL byte"
+            )));
+        }
+        Ok(value)
+    })
 }
 
 extern "C" fn bool_configuration_set<T: ConfigurationValue<bool> + 'static>(
@@ -399,7 +427,9 @@ pub fn register_bool_configuration<T: ConfigurationValue<bool>>(
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
 ) {
-    let name = CString::new(name).unwrap();
+    let Some(c_name) = config_cstring(ctx, name, name) else {
+        return;
+    };
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
@@ -409,7 +439,7 @@ pub fn register_bool_configuration<T: ConfigurationValue<bool>>(
     unsafe {
         raw::RedisModule_RegisterBoolConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default as i32,
             flags.bits(),
             Some(bool_configuration_get::<T>),
@@ -469,13 +499,18 @@ pub fn register_enum_configuration<G: EnumConfigurationValue, T: ConfigurationVa
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
 ) {
-    let name = CString::new(name).unwrap();
+    let Some(c_name) = config_cstring(ctx, name, name) else {
+        return;
+    };
     let (names, vals) = default.get_options();
     assert_eq!(names.len(), vals.len());
-    let names: Vec<CString> = names
-        .into_iter()
-        .map(|v| CString::new(v).unwrap())
-        .collect();
+    let Some(names) = names
+        .iter()
+        .map(|option| config_cstring(ctx, name, option))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
@@ -485,7 +520,7 @@ pub fn register_enum_configuration<G: EnumConfigurationValue, T: ConfigurationVa
     unsafe {
         raw::RedisModule_RegisterEnumConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default.into(),
             flags.bits(),
             names
@@ -589,4 +624,19 @@ pub fn module_config_set(
         )
     })?;
     Ok((&res).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_string_default_from_module_args_holds_no_nul() {
+        let args = |value: &str| ["name", value].map(ValkeyString::test);
+        assert_eq!(
+            get_string_default_config_value(&args("ab"), "name", "").unwrap(),
+            "ab"
+        );
+        assert!(get_string_default_config_value(&args("a\0b"), "name", "").is_err());
+    }
 }

@@ -357,16 +357,10 @@ extern "C" fn config_change_event_callback(
     let config_names: Vec<_> = (0..data.num_changes)
         .map(|i| unsafe {
             let name = *data.config_names.offset(i as isize);
-            CStr::from_ptr(name)
+            CStr::from_ptr(name).to_string_lossy()
         })
         .collect();
-    let config_names: Vec<_> = config_names
-        .iter()
-        .map(|v| {
-            v.to_str()
-                .expect("Got a configuration name which is not a valid utf8")
-        })
-        .collect();
+    let config_names: Vec<&str> = config_names.iter().map(|name| &**name).collect();
     let ctx = Context::new(ctx);
     CONFIG_CHANGED_SERVER_EVENTS_LIST
         .iter()

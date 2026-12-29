@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::ffi::CString::new", reason = "it fails on a NUL byte, and a panic aborts the server. Send keys, fields and values by length, as a `ValkeyString`; for a C string use a helper in `utils`" },
+    { path = "std::ffi::CString::from_vec_unchecked", reason = "a NUL byte cuts the text short; use a helper in `utils`" },
+]

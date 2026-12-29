@@ -28,6 +28,8 @@ pub mod key;
 pub mod logging;
 mod macros;
 mod utils;
+#[doc(hidden)]
+pub use utils::registration_cstring;
 
 pub use crate::context::blocked::BlockedClient;
 pub use crate::context::thread_safe::{

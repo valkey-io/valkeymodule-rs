@@ -225,6 +225,9 @@ impl<'root> TryFrom<&CallReply<'root>> for ValkeyValueKey {
     }
 }
 
+/// A string that is not UTF-8 becomes a [`ValkeyValue::StringBuffer`] with its bytes. A reply that
+/// has no [`ValkeyValue`] becomes a [`ValkeyValue::StaticError`]. An error inside an array is also a
+/// `StringBuffer`; to tell them apart, match the [`CallResult`] elements before the conversion.
 impl<'root> From<&CallReply<'root>> for ValkeyValue {
     fn from(reply: &CallReply<'root>) -> Self {
         match reply {
@@ -233,37 +236,39 @@ impl<'root> From<&CallReply<'root>> for ValkeyValue {
                 ValkeyValue::Array(reply.iter().map(|v| (&v).into()).collect())
             }
             CallReply::I64(reply) => ValkeyValue::Integer(reply.to_i64()),
-            CallReply::String(reply) => ValkeyValue::SimpleString(reply.to_string().unwrap()),
+            CallReply::String(reply) => String::from_utf8(reply.as_bytes().to_vec()).map_or_else(
+                |e| ValkeyValue::StringBuffer(e.into_bytes()),
+                ValkeyValue::SimpleString,
+            ),
             CallReply::Null(_) => ValkeyValue::Null,
-            CallReply::Map(reply) => ValkeyValue::Map(
-                reply
-                    .iter()
-                    .map(|(key, val)| {
-                        (
-                            (&key).try_into().unwrap_or_else(|e| {
-                                panic!("Got unhashable map key from Redis, {key:?}, {e}")
-                            }),
-                            (&val).into(),
-                        )
-                    })
-                    .collect(),
-            ),
-            CallReply::Set(reply) => ValkeyValue::Set(
-                reply
-                    .iter()
-                    .map(|v| {
-                        (&v).try_into().unwrap_or_else(|e| {
-                            panic!("Got unhashable set element from Redis, {v:?}, {e}")
-                        })
-                    })
-                    .collect(),
-            ),
+            CallReply::Map(reply) => reply
+                .iter()
+                .map(|(key, val)| Ok(((&key).try_into()?, (&val).into())))
+                .collect::<Result<_, ValkeyError>>()
+                .map_or(
+                    ValkeyValue::StaticError("ERR The reply has a map key of an unsupported type"),
+                    ValkeyValue::Map,
+                ),
+            CallReply::Set(reply) => reply
+                .iter()
+                .map(|v| (&v).try_into())
+                .collect::<Result<_, ValkeyError>>()
+                .map_or(
+                    ValkeyValue::StaticError(
+                        "ERR The reply has a set element of an unsupported type",
+                    ),
+                    ValkeyValue::Set,
+                ),
             CallReply::Bool(reply) => ValkeyValue::Bool(reply.to_bool()),
             CallReply::Double(reply) => ValkeyValue::Float(reply.to_double()),
-            CallReply::BigNumber(reply) => ValkeyValue::BigNumber(reply.to_string().unwrap()),
-            CallReply::VerbatimString(reply) => {
-                ValkeyValue::VerbatimString(reply.to_parts().unwrap())
-            }
+            CallReply::BigNumber(reply) => reply.to_string().map_or(
+                ValkeyValue::StaticError("ERR The reply has a big number that is not UTF-8"),
+                ValkeyValue::BigNumber,
+            ),
+            CallReply::VerbatimString(reply) => reply.to_parts().map_or(
+                ValkeyValue::StaticError("ERR The reply has a verbatim format that is not ASCII"),
+                ValkeyValue::VerbatimString,
+            ),
         }
     }
 }

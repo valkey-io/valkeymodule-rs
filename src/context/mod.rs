@@ -13,6 +13,7 @@ use crate::raw::{ModuleOptions, Version};
 use crate::redisvalue::ValkeyValueKey;
 #[cfg(any(test, feature = "test-shims"))]
 use crate::test_shims::try_call;
+use crate::utils::{lookup_cstring, registration_cstring};
 use crate::{
     add_info_begin_dict_field, add_info_end_dict_field, add_info_field_double,
     add_info_field_long_long, add_info_field_str, add_info_field_unsigned_long_long, raw, utils,
@@ -24,7 +25,7 @@ use std::ops::Deref;
 
 use std::ffi::CStr;
 
-use self::call_reply::{create_promise_call_reply, CallResult, PromiseCallReply};
+use self::call_reply::{create_promise_call_reply, CallResult, ErrorReply, PromiseCallReply};
 use self::thread_safe::ValkeyLockIndicator;
 
 mod timer;
@@ -133,7 +134,8 @@ impl CallOptionsBuilder {
     /// Construct a CallOption object that can be used to run commands using call_ext
     pub fn build(self) -> CallOptions {
         CallOptions {
-            options: CString::new(self.options).unwrap(), // the data will never contains internal \0 so it is safe to unwrap.
+            options: registration_cstring(self.options.as_str())
+                .expect("every option is a fixed letter"),
         }
     }
 
@@ -144,7 +146,8 @@ impl CallOptionsBuilder {
     pub fn build_blocking(mut self) -> BlockingCallOptions {
         self.add_flag("K");
         BlockingCallOptions {
-            options: CString::new(self.options).unwrap(), // the data will never contains internal \0 so it is safe to unwrap.
+            options: registration_cstring(self.options.as_str())
+                .expect("every option is a fixed letter"),
         }
     }
 }
@@ -199,6 +202,7 @@ impl Deref for DetachedContextGuard {
 }
 
 impl DetachedContext {
+    /// Logs message text at the given level; printf directives are logged literally.
     pub fn log(&self, level: ValkeyLogLevel, message: &str) {
         let c = self.ctx.load(Ordering::Relaxed);
         crate::logging::log_internal(c, level, message);
@@ -343,6 +347,7 @@ impl Context {
         }
     }
 
+    /// Logs message text at the given level; printf directives are logged literally.
     pub fn log(&self, level: ValkeyLogLevel, message: &str) {
         crate::logging::log_internal(self.ctx, level, message);
     }
@@ -407,6 +412,10 @@ impl Context {
         fmt: *const c_char,
         args: T,
     ) -> R {
+        let Some(cmd) = lookup_cstring(command) else {
+            let error = ErrorReply::Message("ERR unknown command: its name holds a NUL".to_owned());
+            return R::from(PromiseCallReply::Resolved(Err(error)));
+        };
         let mut call_args: StrCallArgs = args.into();
         let final_args = call_args.args_mut();
 
@@ -418,7 +427,6 @@ impl Context {
             return R::from(promise);
         }
 
-        let cmd = CString::new(command).unwrap();
         let reply: *mut raw::RedisModuleCallReply = unsafe {
             let p_call = raw::RedisModule_Call.unwrap();
             p_call(
@@ -475,6 +483,7 @@ impl Context {
     /// which garbles non-ASCII text and turns any code point ending in `00` (`'一'`
     /// U+4E00, `'Ā'` U+0100) into a NUL that made `CString::new` panic.
     #[must_use]
+    #[allow(clippy::disallowed_methods)] // Every NUL is replaced first.
     pub fn str_as_legal_resp_string(s: &str) -> CString {
         let bytes = s
             .bytes()
@@ -506,6 +515,7 @@ impl Context {
     }
 
     #[cfg(feature = "min-redis-compatibility-version-7-2")]
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn set_acl_category(
         &self,
         command_name: *const c_char,
@@ -718,10 +728,17 @@ impl Context {
         unsafe { raw::notify_keyspace_event(self.ctx, event_type, event, keyname) }
     }
 
+    /// Returns an error when no command is running, or when its name is not UTF-8.
     pub fn current_command_name(&self) -> Result<String, ValkeyError> {
         unsafe {
             match raw::RedisModule_GetCurrentCommandName {
-                Some(cmd) => Ok(CStr::from_ptr(cmd(self.ctx)).to_str().unwrap().to_string()),
+                Some(cmd) => {
+                    let name = cmd(self.ctx);
+                    if name.is_null() {
+                        return Err(ValkeyError::Str("ERR No command is running"));
+                    }
+                    Ok(CStr::from_ptr(name).to_str()?.to_string())
+                }
                 None => Err(ValkeyError::Str(
                     "API RedisModule_GetCurrentCommandName is not available",
                 )),
@@ -741,19 +758,25 @@ impl Context {
     }
 
     pub fn version_from_info(info: ValkeyValue) -> Result<Version, ValkeyError> {
-        if let ValkeyValue::SimpleString(info_str) = info {
-            if let Some(ver) = utils::get_regexp_captures(
-                info_str.as_str(),
-                r"(?m)\bredis_version:([0-9]+)\.([0-9]+)\.([0-9]+)\b",
-            ) {
-                return Ok(Version {
-                    major: ver[0].parse::<c_int>().unwrap(),
-                    minor: ver[1].parse::<c_int>().unwrap(),
-                    patch: ver[2].parse::<c_int>().unwrap(),
-                });
-            }
-        }
-        Err(ValkeyError::Str("Error getting redis_version"))
+        const NOT_FOUND: ValkeyError = ValkeyError::Str("Error getting redis_version");
+        // One path that is not UTF-8 makes the whole text a `StringBuffer`.
+        let info = match info {
+            ValkeyValue::SimpleString(info) => info,
+            ValkeyValue::StringBuffer(info) => String::from_utf8_lossy(&info).into_owned(),
+            _ => return Err(NOT_FOUND),
+        };
+        let numbers = utils::get_regexp_captures(
+            &info,
+            r"(?m)\bredis_version:([0-9]+)\.([0-9]+)\.([0-9]+)\b",
+        );
+        let Some([major, minor, patch, ..]) = numbers.as_deref() else {
+            return Err(NOT_FOUND);
+        };
+        Ok(Version {
+            major: major.parse()?,
+            minor: minor.parse()?,
+            patch: patch.parse()?,
+        })
     }
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -1412,6 +1435,21 @@ bitflags! {
 #[cfg(test)]
 mod tests {
     use super::Context;
+    use crate::ValkeyValue;
+
+    #[test]
+    fn version_is_found_beside_a_path_that_is_not_utf8() {
+        let info = b"redis_version:8.1.2\r\nconfig_file:/\xff\r\n".to_vec();
+        let version = Context::version_from_info(ValkeyValue::StringBuffer(info)).unwrap();
+        assert_eq!((version.major, version.minor, version.patch), (8, 1, 2));
+    }
+
+    #[test]
+    fn info_without_a_usable_version_is_an_error() {
+        for info in ["", "redis_version:99999999999.0.0"] {
+            assert!(Context::version_from_info(ValkeyValue::SimpleString(info.into())).is_err());
+        }
+    }
 
     #[test]
     fn legal_resp_string_keeps_utf8() {
