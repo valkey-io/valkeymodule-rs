@@ -99,17 +99,20 @@ fn test_nul_in_names_is_unknown() -> Result<()> {
     Ok(())
 }
 
-/// The server never gets a registered name or default that ends at its first NUL. A command fails
-/// the load; a configuration is left out.
+/// A command or configuration that cannot be registered fails the load. A name or default with a
+/// NUL is one: the server never gets the part before it.
 #[test]
-fn test_nul_in_registered_names() -> Result<()> {
+fn test_bad_registered_names_fail_the_load() -> Result<()> {
     let server = utils::start_server_with_module_and_args("hello", &["--logfile", "server.log"])?;
     let module = get_module_path("binary_strings")?;
     for (args, loads, limit) in [
         (["command", "bs.new\0x"].as_slice(), false, None),
         (["command", "bs.new"].as_slice(), true, Some("1")),
-        (["config", "limit\0x", "1"].as_slice(), true, None),
-        (["config", "limit", "1\0x"].as_slice(), true, None),
+        (["config", "limit\0x", "1"].as_slice(), false, None),
+        (["config", "limit", "1\0x"].as_slice(), false, None),
+        // The server allows letters, digits, `-` and `_`.
+        (["config", "a name", "1"].as_slice(), false, None),
+        (["config", "%s%s%s%n", "1"].as_slice(), false, None),
         (["config", "limit", "1"].as_slice(), true, Some("1")),
     ] {
         let mut load = glide::cmd("MODULE");
@@ -119,6 +122,7 @@ fn test_nul_in_registered_names() -> Result<()> {
         }
         let result = load.query::<String>(server.client());
         assert_eq!(result.is_ok(), loads, "{args:?}: {result:?}");
+        // The server still answers, so the failed load left nothing that it calls.
         let registered: HashMap<String, String> = glide::cmd("CONFIG")
             .arg("GET")
             .arg("binary_strings.*")
@@ -138,8 +142,10 @@ fn test_nul_in_registered_names() -> Result<()> {
     }
     let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
     for error in [
-        r#"The configuration "limit\0x" is not registered"#,
-        r#"The configuration "limit" is not registered"#,
+        r#"The configuration "limit\0x" has a NUL byte"#,
+        r#"The configuration "limit" has a NUL byte"#,
+        r#"The server refused the configuration "a name""#,
+        r#"The server refused the configuration "%s%s%s%n""#,
     ] {
         assert!(log.contains(error), "{error} is not in the log:\n{log}");
     }

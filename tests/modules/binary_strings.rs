@@ -101,6 +101,9 @@ fn preload(_ctx: &Context, args: &[ValkeyString]) -> Status {
     Status::Ok
 }
 
+/// Redis 7.0 calls this on every command, also after a failed load that left it registered.
+fn filter(_ctx: *mut raw::RedisModuleCommandFilterCtx) {}
+
 valkey_module! {
     name: "binary_strings",
     version: 1,
@@ -118,6 +121,9 @@ valkey_module! {
         ["bs.info_section", info_section, "readonly", 0, 0, 0],
         ["bs.info_field", info_field, "readonly", 0, 0, 0],
         [NAMES.lock().unwrap().command, create, "readonly", 0, 0, 0],
+    ],
+    filters: [
+        [filter, raw::REDISMODULE_CMDFILTER_NOSELF],
     ],
     configurations: [
         i64: [],
