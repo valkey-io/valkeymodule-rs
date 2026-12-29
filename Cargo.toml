@@ -204,6 +204,14 @@ dashmap = "6.1.0"
 bindgen = "0.70"
 cc = "1"
 
+[lints.rust]
+dangling_pointers_from_locals = "deny"
+dangling_pointers_from_temporaries = "deny"
+
+[lints.clippy]
+# The list is in clippy.toml.
+disallowed_methods = "deny"
+
 [features]
 default = ["min-redis-compatibility-version-7-0"]
 min-valkey-compatibility-version-9-2 = ["min-valkey-compatibility-version-9-0"]
