@@ -1,8 +1,8 @@
 use std::cell::RefCell;
-use std::ffi::CString;
 use std::ptr;
 
 use crate::raw;
+use crate::utils::registration_cstring;
 
 pub struct ValkeyType {
     name: &'static str,
@@ -32,13 +32,16 @@ impl ValkeyType {
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn create_data_type(&self, ctx: *mut raw::RedisModuleCtx) -> Result<(), &str> {
+        let Ok(type_name) = registration_cstring(self.name) else {
+            let msg = "The native type name must not contain a NUL";
+            redis_log(ctx, msg);
+            return Err(msg);
+        };
         if self.name.len() != 9 {
             let msg = "Valkey requires the length of native type names to be exactly 9 characters";
             redis_log(ctx, format!("{msg}, name is: '{}'", self.name).as_str());
             return Err(msg);
         }
-
-        let type_name = CString::new(self.name).unwrap();
 
         let redis_type = unsafe {
             raw::RedisModule_CreateDataType.unwrap()(
@@ -65,12 +68,7 @@ impl ValkeyType {
     }
 }
 
-// TODO: Move to raw
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
+/// Logs a notice message through the safe module logging API.
 pub fn redis_log(ctx: *mut raw::RedisModuleCtx, msg: &str) {
-    let level = CString::new("notice").unwrap(); // FIXME reuse this
-    let msg = CString::new(msg).unwrap();
-    unsafe {
-        raw::RedisModule_Log.unwrap()(ctx, level.as_ptr(), msg.as_ptr());
-    }
+    crate::logging::log_internal(ctx, crate::logging::ValkeyLogLevel::Notice, msg);
 }

@@ -1,6 +1,7 @@
 use crate::context::thread_safe::{ValkeyGILGuard, ValkeyLockIndicator};
+use crate::utils::registration_cstring;
 use crate::{raw, CallOptionResp, CallOptionsBuilder, CallResult, ValkeyValue};
-use crate::{Context, ValkeyError, ValkeyString};
+use crate::{Context, Status, ValkeyError, ValkeyString};
 use bitflags::bitflags;
 use std::any::TypeId;
 use std::ffi::{CStr, CString};
@@ -241,6 +242,40 @@ extern "C" fn i64_configuration_get<T: ConfigurationValue<i64> + 'static>(
     private_data.get_val()
 }
 
+/// `text`, a part of the configuration `name`, as a C string.
+fn config_cstring(name: &str, text: &str) -> Result<CString, ValkeyError> {
+    registration_cstring(text).map_err(|_| {
+        ValkeyError::String(format!(
+            "The configuration {name:?} has a NUL byte in its name, default or options"
+        ))
+    })
+}
+
+/// Registers `name` through `api`, which gets `private_data` as a pointer and returns the status
+/// of the server.
+fn register_with_private_data<D>(
+    name: &str,
+    private_data: D,
+    api: impl FnOnce(*mut c_void) -> c_int,
+) -> Result<(), ValkeyError> {
+    let private_data = Box::into_raw(Box::new(private_data));
+    if Status::from(api(private_data.cast())) == Status::Ok {
+        return Ok(());
+    }
+    // The server keeps the pointer only when it succeeds.
+    drop(unsafe { Box::from_raw(private_data) });
+    Err(ValkeyError::String(format!(
+        "The server refused the configuration {name:?}"
+    )))
+}
+
+/// Logs a failed registration for `valkey_module!`. Returns whether there was an error.
+#[doc(hidden)]
+pub fn log_registration_error(ctx: &Context, result: Result<(), ValkeyError>) -> bool {
+    result.map_err(|e| ctx.log_warning(&e.to_string())).is_err()
+}
+
+/// Returns an error when the server refuses the configuration, or when its name holds a NUL.
 pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
     ctx: &Context,
     name: &str,
@@ -251,18 +286,18 @@ pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
     flags: ConfigurationFlags,
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
-) {
-    let name = CString::new(name).unwrap();
+) -> Result<(), ValkeyError> {
+    let c_name = config_cstring(name, name)?;
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
         on_set,
         phantom: PhantomData::<i64>,
     };
-    unsafe {
+    register_with_private_data(name, config_private_data, |private_data| unsafe {
         raw::RedisModule_RegisterNumericConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default,
             flags.bits(),
             min,
@@ -270,9 +305,9 @@ pub fn register_i64_configuration<T: ConfigurationValue<i64>>(
             Some(i64_configuration_get::<T>),
             Some(i64_configuration_set::<T>),
             None,
-            Box::into_raw(Box::new(config_private_data)) as *mut c_void,
-        );
-    }
+            private_data,
+        )
+    })
 }
 
 fn find_config_value<'a>(args: &'a [ValkeyString], name: &str) -> Option<&'a ValkeyString> {
@@ -333,6 +368,7 @@ extern "C" fn string_configuration_get<T: ConfigurationValue<ValkeyString> + 'st
     }
 }
 
+/// See [`register_i64_configuration`] for the errors. A NUL in the default value is one too.
 pub fn register_string_configuration<T: ConfigurationValue<ValkeyString>>(
     ctx: &Context,
     name: &str,
@@ -341,27 +377,27 @@ pub fn register_string_configuration<T: ConfigurationValue<ValkeyString>>(
     flags: ConfigurationFlags,
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
-) {
-    let name = CString::new(name).unwrap();
-    let default = CString::new(default).unwrap();
+) -> Result<(), ValkeyError> {
+    let default = config_cstring(name, default)?;
+    let c_name = config_cstring(name, name)?;
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
         on_set,
         phantom: PhantomData::<ValkeyString>,
     };
-    unsafe {
+    register_with_private_data(name, config_private_data, |private_data| unsafe {
         raw::RedisModule_RegisterStringConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default.as_ptr(),
             flags.bits(),
             Some(string_configuration_get::<T>),
             Some(string_configuration_set::<T>),
             None,
-            Box::into_raw(Box::new(config_private_data)) as *mut c_void,
-        );
-    }
+            private_data,
+        )
+    })
 }
 
 pub fn get_string_default_config_value<'a>(
@@ -369,7 +405,16 @@ pub fn get_string_default_config_value<'a>(
     name: &str,
     default: &'a str,
 ) -> Result<&'a str, ValkeyError> {
-    find_config_value(args, name).map_or(Ok(default), |arg| arg.try_as_str())
+    find_config_value(args, name).map_or(Ok(default), |arg| {
+        let value = arg.try_as_str()?;
+        // The server takes the default of a string configuration as a C string.
+        if value.contains('\0') {
+            return Err(ValkeyError::String(format!(
+                "The value of '{name}' must not contain a NUL byte"
+            )));
+        }
+        Ok(value)
+    })
 }
 
 extern "C" fn bool_configuration_set<T: ConfigurationValue<bool> + 'static>(
@@ -390,6 +435,7 @@ extern "C" fn bool_configuration_get<T: ConfigurationValue<bool> + 'static>(
     private_data.get_val() as i32
 }
 
+/// See [`register_i64_configuration`] for the errors.
 pub fn register_bool_configuration<T: ConfigurationValue<bool>>(
     ctx: &Context,
     name: &str,
@@ -398,26 +444,26 @@ pub fn register_bool_configuration<T: ConfigurationValue<bool>>(
     flags: ConfigurationFlags,
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
-) {
-    let name = CString::new(name).unwrap();
+) -> Result<(), ValkeyError> {
+    let c_name = config_cstring(name, name)?;
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
         on_set,
         phantom: PhantomData::<bool>,
     };
-    unsafe {
+    register_with_private_data(name, config_private_data, |private_data| unsafe {
         raw::RedisModule_RegisterBoolConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default as i32,
             flags.bits(),
             Some(bool_configuration_get::<T>),
             Some(bool_configuration_set::<T>),
             None,
-            Box::into_raw(Box::new(config_private_data)) as *mut c_void,
-        );
-    }
+            private_data,
+        )
+    })
 }
 
 pub fn get_bool_default_config_value(
@@ -460,6 +506,7 @@ extern "C" fn enum_configuration_get<
     private_data.get_val().into()
 }
 
+/// See [`register_i64_configuration`] for the errors. A NUL in an option is one too.
 pub fn register_enum_configuration<G: EnumConfigurationValue, T: ConfigurationValue<G>>(
     ctx: &Context,
     name: &str,
@@ -468,24 +515,24 @@ pub fn register_enum_configuration<G: EnumConfigurationValue, T: ConfigurationVa
     flags: ConfigurationFlags,
     on_changed: Option<OnUpdatedCallback<T>>,
     on_set: Option<OnSetCallback<T>>,
-) {
-    let name = CString::new(name).unwrap();
+) -> Result<(), ValkeyError> {
+    let c_name = config_cstring(name, name)?;
     let (names, vals) = default.get_options();
     assert_eq!(names.len(), vals.len());
-    let names: Vec<CString> = names
-        .into_iter()
-        .map(|v| CString::new(v).unwrap())
-        .collect();
+    let names = names
+        .iter()
+        .map(|v| config_cstring(name, v))
+        .collect::<Result<Vec<_>, _>>()?;
     let config_private_data = ConfigrationPrivateData {
         variable,
         on_changed,
         on_set,
         phantom: PhantomData::<G>,
     };
-    unsafe {
+    register_with_private_data(name, config_private_data, |private_data| unsafe {
         raw::RedisModule_RegisterEnumConfig.unwrap()(
             ctx.ctx,
-            name.as_ptr(),
+            c_name.as_ptr(),
             default.into(),
             flags.bits(),
             names
@@ -498,9 +545,9 @@ pub fn register_enum_configuration<G: EnumConfigurationValue, T: ConfigurationVa
             Some(enum_configuration_get::<G, T>),
             Some(enum_configuration_set::<G, T>),
             None,
-            Box::into_raw(Box::new(config_private_data)) as *mut c_void,
-        );
-    }
+            private_data,
+        )
+    })
 }
 
 pub fn get_enum_default_config_value<G: EnumConfigurationValue>(
@@ -589,4 +636,19 @@ pub fn module_config_set(
         )
     })?;
     Ok((&res).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_string_default_from_module_args_holds_no_nul() {
+        let args = |value: &str| ["name", value].map(ValkeyString::test);
+        assert_eq!(
+            get_string_default_config_value(&args("ab"), "name", "").unwrap(),
+            "ab"
+        );
+        assert!(get_string_default_config_value(&args("a\0b"), "name", "").is_err());
+    }
 }

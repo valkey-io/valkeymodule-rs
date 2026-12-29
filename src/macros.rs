@@ -12,8 +12,13 @@ macro_rules! redis_command {
             $command_acl_categories:expr
         )?
         ) => {{
-        let name = CString::new($command_name).unwrap();
-        let flags = CString::new($command_flags).unwrap();
+        let (Ok(name), Ok(flags)) = (
+            $crate::registration_cstring($command_name),
+            $crate::registration_cstring($command_flags),
+        ) else {
+            $crate::Context::new($ctx).log_warning("A command name or its flags hold a NUL byte");
+            return $crate::raw::Status::Err as c_int;
+        };
         /////////////////////
         extern "C" fn __do_command(
             ctx: *mut $crate::raw::RedisModuleCtx,
@@ -43,7 +48,11 @@ macro_rules! redis_command {
 
         $(
             let context = $crate::Context::new($ctx);
-            let acl_categories_to_add = CString::new($command_acl_categories).unwrap();
+            let Ok(acl_categories_to_add) = $crate::registration_cstring($command_acl_categories)
+            else {
+                context.log_warning("The ACL categories of a command hold a NUL byte");
+                return $crate::raw::Status::Err as c_int;
+            };
             #[cfg(feature = "min-valkey-compatibility-version-8-0")]
             context.set_acl_category(name.as_ptr(), acl_categories_to_add.as_ptr());
         )?
@@ -330,27 +339,6 @@ macro_rules! valkey_module {
                 return raw::Status::Err as c_int;
             }
 
-            // register filters on module load
-            $(
-                let mut cmd_filters_vec = Vec::new();
-                $(
-                    paste::paste! {
-                        // creating a unique extern c filter function name:  __extern_c_ $filter_func
-                        $crate::define_extern_c_filter_func!([<__extern_c_ $filter_func>], $filter_func);
-                        let cmd_filter = context.register_command_filter([<__extern_c_ $filter_func>], $filter_flags);
-                        cmd_filters_vec.push(cmd_filter);
-                    }
-                )*
-                // store filters in a static variable to unregister them on module unload
-                CMD_FILTERS.get_or_init(|| cmd_filters_vec);
-            )?
-
-            $(
-                $(
-                    $crate::redis_event_handler!(ctx, $(raw::NotifyEvent::$event_type |)+ raw::NotifyEvent::empty(), $event_handler);
-                )*
-            )?
-
             $(
                 $(
                     $(
@@ -368,10 +356,14 @@ macro_rules! valkey_module {
                         let mut use_fallback = true;
                         $(
                             use_fallback = false;
-                            register_i64_configuration(&context, $i64_configuration_name, $i64_configuration_val, default, $i64_min, $i64_max, $i64_flags_options, $i64_on_changed, $i64_on_set);
+                            if $crate::configuration::log_registration_error(&context, register_i64_configuration(&context, $i64_configuration_name, $i64_configuration_val, default, $i64_min, $i64_max, $i64_flags_options, $i64_on_changed, $i64_on_set)) {
+                                return raw::Status::Err as c_int;
+                            }
                         )?
                         if (use_fallback) {
-                            register_i64_configuration(&context, $i64_configuration_name, $i64_configuration_val, default, $i64_min, $i64_max, $i64_flags_options, $i64_on_changed, None);
+                            if $crate::configuration::log_registration_error(&context, register_i64_configuration(&context, $i64_configuration_name, $i64_configuration_val, default, $i64_min, $i64_max, $i64_flags_options, $i64_on_changed, None)) {
+                                return raw::Status::Err as c_int;
+                            }
                         }
                     )*
                 )?
@@ -391,10 +383,14 @@ macro_rules! valkey_module {
                         let mut use_fallback = true;
                         $(
                             use_fallback = false;
-                            register_string_configuration(&context, $string_configuration_name, $string_configuration_val, default, $string_flags_options, $string_on_changed, $string_on_set);
+                            if $crate::configuration::log_registration_error(&context, register_string_configuration(&context, $string_configuration_name, $string_configuration_val, default, $string_flags_options, $string_on_changed, $string_on_set)) {
+                                return raw::Status::Err as c_int;
+                            }
                         )?
                         if (use_fallback) {
-                            register_string_configuration(&context, $string_configuration_name, $string_configuration_val, default, $string_flags_options, $string_on_changed, None);
+                            if $crate::configuration::log_registration_error(&context, register_string_configuration(&context, $string_configuration_name, $string_configuration_val, default, $string_flags_options, $string_on_changed, None)) {
+                                return raw::Status::Err as c_int;
+                            }
                         }
                     )*
                 )?
@@ -414,10 +410,14 @@ macro_rules! valkey_module {
                         let mut use_fallback = true;
                         $(
                             use_fallback = false;
-                            register_bool_configuration(&context, $bool_configuration_name, $bool_configuration_val, default, $bool_flags_options, $bool_on_changed, $bool_on_set);
+                            if $crate::configuration::log_registration_error(&context, register_bool_configuration(&context, $bool_configuration_name, $bool_configuration_val, default, $bool_flags_options, $bool_on_changed, $bool_on_set)) {
+                                return raw::Status::Err as c_int;
+                            }
                         )?
                         if (use_fallback) {
-                            register_bool_configuration(&context, $bool_configuration_name, $bool_configuration_val, default, $bool_flags_options, $bool_on_changed, None);
+                            if $crate::configuration::log_registration_error(&context, register_bool_configuration(&context, $bool_configuration_name, $bool_configuration_val, default, $bool_flags_options, $bool_on_changed, None)) {
+                                return raw::Status::Err as c_int;
+                            }
                         }
                     )*
                 )?
@@ -437,10 +437,14 @@ macro_rules! valkey_module {
                         let mut use_fallback = true;
                         $(
                             use_fallback = false;
-                            register_enum_configuration(&context, $enum_configuration_name, $enum_configuration_val, default.clone(), $enum_flags_options, $enum_on_changed, $enum_on_set);
+                            if $crate::configuration::log_registration_error(&context, register_enum_configuration(&context, $enum_configuration_name, $enum_configuration_val, default.clone(), $enum_flags_options, $enum_on_changed, $enum_on_set)) {
+                                return raw::Status::Err as c_int;
+                            }
                         )?
                         if (use_fallback) {
-                            register_enum_configuration(&context, $enum_configuration_name, $enum_configuration_val, default.clone(), $enum_flags_options, $enum_on_changed, None);
+                            if $crate::configuration::log_registration_error(&context, register_enum_configuration(&context, $enum_configuration_name, $enum_configuration_val, default.clone(), $enum_flags_options, $enum_on_changed, None)) {
+                                return raw::Status::Err as c_int;
+                            }
                         }
                     )*
                 )?
@@ -457,6 +461,29 @@ macro_rules! valkey_module {
                         module_config_set(ctx, args, $module_name)
                     }, "", 0, 0, 0);
                 )?
+            )?
+
+            // Redis 7.0 keeps filters and event handlers when a load fails, and then calls them in
+            // the unloaded module, so a step that can fail goes before them.
+            // register filters on module load
+            $(
+                let mut cmd_filters_vec = Vec::new();
+                $(
+                    paste::paste! {
+                        // creating a unique extern c filter function name:  __extern_c_ $filter_func
+                        $crate::define_extern_c_filter_func!([<__extern_c_ $filter_func>], $filter_func);
+                        let cmd_filter = context.register_command_filter([<__extern_c_ $filter_func>], $filter_flags);
+                        cmd_filters_vec.push(cmd_filter);
+                    }
+                )*
+                // store filters in a static variable to unregister them on module unload
+                CMD_FILTERS.get_or_init(|| cmd_filters_vec);
+            )?
+
+            $(
+                $(
+                    $crate::redis_event_handler!(ctx, $(raw::NotifyEvent::$event_type |)+ raw::NotifyEvent::empty(), $event_handler);
+                )*
             )?
 
             raw::register_info_function(ctx, Some(__info_func));

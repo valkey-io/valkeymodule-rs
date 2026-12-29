@@ -103,6 +103,13 @@ pub(super) enum AuthExpectedResult {
 }
 
 pub(super) fn start_server_with_module(module_name: &str) -> Result<TestServer> {
+    start_server_with_module_and_args(module_name, &[])
+}
+
+pub(super) fn start_server_with_module_and_args(
+    module_name: &str,
+    extra_args: &[&str],
+) -> Result<TestServer> {
     let port = get_available_port()?;
     let (server_name, server_path) = selected_test_server()?;
     let module_path = get_module_path(module_name)?;
@@ -130,6 +137,7 @@ pub(super) fn start_server_with_module(module_name: &str) -> Result<TestServer> 
 
     let child = Command::new(&server_path)
         .args(args)
+        .args(extra_args)
         .current_dir(data_dir.path())
         .spawn()
         .with_context(|| {

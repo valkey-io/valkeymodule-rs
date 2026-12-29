@@ -47,6 +47,7 @@ TARGET=$(TARGET_DIR)/$(MODULE_NAME)
 
 lint:
 	cargo fmt -- --check
+	cargo clippy --lib --examples --no-default-features --features min-valkey-compatibility-version-9-2
 
 .PHONY: lint
 
