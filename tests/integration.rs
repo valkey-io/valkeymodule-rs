@@ -522,6 +522,9 @@ fn test_call() -> Result<()> {
 
     assert_eq!(&res, "pass");
 
+    let parts: Vec<String> = glide::cmd("call.verbatim").query(server.client())?;
+    assert_eq!(parts, ["txt", "# Server"]);
+
     Ok(())
 }
 

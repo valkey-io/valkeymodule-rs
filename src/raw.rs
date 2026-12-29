@@ -311,15 +311,14 @@ pub fn call_reply_big_number(reply: *mut RedisModuleCallReply) -> Option<String>
 pub fn call_reply_verbatim_string(reply: *mut RedisModuleCallReply) -> Option<(String, Vec<u8>)> {
     unsafe {
         let mut len: size_t = 0;
-        let format: *const u8 = "".as_ptr();
+        let mut format: *const c_char = ptr::null();
         let reply_string: *mut u8 =
-            RedisModule_CallReplyVerbatim.unwrap()(reply, &mut len, &mut (format as *const c_char))
-                as *mut u8;
+            RedisModule_CallReplyVerbatim.unwrap()(reply, &mut len, &mut format) as *mut u8;
         if reply_string.is_null() {
             return None;
         }
         Some((
-            String::from_utf8(slice::from_raw_parts(format, 3).to_vec()).ok()?,
+            String::from_utf8(slice::from_raw_parts(format.cast::<u8>(), 3).to_vec()).ok()?,
             slice::from_raw_parts(reply_string, len).to_vec(),
         ))
     }
@@ -998,6 +997,33 @@ impl From<c_int> for Version {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn is_io_error(rdb: *mut RedisModuleIO) -> bool {
     unsafe { RedisModule_IsIOError.unwrap()(rdb) != 0 }
+}
+
+/// `name` as a C string in a fixed buffer, or `None` when it holds a NUL or does not fit. It does
+/// not allocate: `valkey_module!` calls it before the server's allocator is ready.
+#[doc(hidden)]
+#[must_use]
+pub fn module_name_buffer(name: &[u8]) -> Option<[u8; 64]> {
+    let mut buffer = [0; 64];
+    if name.len() >= buffer.len() || name.contains(&0) {
+        return None;
+    }
+    buffer[..name.len()].copy_from_slice(name);
+    Some(buffer)
+}
+
+#[cfg(test)]
+mod module_name_tests {
+    use super::module_name_buffer;
+
+    #[test]
+    fn a_module_name_fits_its_buffer_with_a_final_nul() {
+        let longest = [b'a'; 63];
+        let buffer = module_name_buffer(&longest).unwrap();
+        assert_eq!((&buffer[..63], buffer[63]), (&longest[..], 0));
+        assert!(module_name_buffer(&[b'a'; 64]).is_none());
+        assert!(module_name_buffer(b"a\0b").is_none());
+    }
 }
 
 #[cfg(test)]
