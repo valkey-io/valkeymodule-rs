@@ -728,10 +728,17 @@ impl Context {
         unsafe { raw::notify_keyspace_event(self.ctx, event_type, event, keyname) }
     }
 
+    /// Returns an error when no command is running, or when its name is not UTF-8.
     pub fn current_command_name(&self) -> Result<String, ValkeyError> {
         unsafe {
             match raw::RedisModule_GetCurrentCommandName {
-                Some(cmd) => Ok(CStr::from_ptr(cmd(self.ctx)).to_str().unwrap().to_string()),
+                Some(cmd) => {
+                    let name = cmd(self.ctx);
+                    if name.is_null() {
+                        return Err(ValkeyError::Str("ERR No command is running"));
+                    }
+                    Ok(CStr::from_ptr(name).to_str()?.to_string())
+                }
                 None => Err(ValkeyError::Str(
                     "API RedisModule_GetCurrentCommandName is not available",
                 )),
@@ -751,19 +758,25 @@ impl Context {
     }
 
     pub fn version_from_info(info: ValkeyValue) -> Result<Version, ValkeyError> {
-        if let ValkeyValue::SimpleString(info_str) = info {
-            if let Some(ver) = utils::get_regexp_captures(
-                info_str.as_str(),
-                r"(?m)\bredis_version:([0-9]+)\.([0-9]+)\.([0-9]+)\b",
-            ) {
-                return Ok(Version {
-                    major: ver[0].parse::<c_int>().unwrap(),
-                    minor: ver[1].parse::<c_int>().unwrap(),
-                    patch: ver[2].parse::<c_int>().unwrap(),
-                });
-            }
-        }
-        Err(ValkeyError::Str("Error getting redis_version"))
+        const NOT_FOUND: ValkeyError = ValkeyError::Str("Error getting redis_version");
+        // One path that is not UTF-8 makes the whole text a `StringBuffer`.
+        let info = match info {
+            ValkeyValue::SimpleString(info) => info,
+            ValkeyValue::StringBuffer(info) => String::from_utf8_lossy(&info).into_owned(),
+            _ => return Err(NOT_FOUND),
+        };
+        let numbers = utils::get_regexp_captures(
+            &info,
+            r"(?m)\bredis_version:([0-9]+)\.([0-9]+)\.([0-9]+)\b",
+        );
+        let Some([major, minor, patch, ..]) = numbers.as_deref() else {
+            return Err(NOT_FOUND);
+        };
+        Ok(Version {
+            major: major.parse()?,
+            minor: minor.parse()?,
+            patch: patch.parse()?,
+        })
     }
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -1422,6 +1435,21 @@ bitflags! {
 #[cfg(test)]
 mod tests {
     use super::Context;
+    use crate::ValkeyValue;
+
+    #[test]
+    fn version_is_found_beside_a_path_that_is_not_utf8() {
+        let info = b"redis_version:8.1.2\r\nconfig_file:/\xff\r\n".to_vec();
+        let version = Context::version_from_info(ValkeyValue::StringBuffer(info)).unwrap();
+        assert_eq!((version.major, version.minor, version.patch), (8, 1, 2));
+    }
+
+    #[test]
+    fn info_without_a_usable_version_is_an_error() {
+        for info in ["", "redis_version:99999999999.0.0"] {
+            assert!(Context::version_from_info(ValkeyValue::SimpleString(info.into())).is_err());
+        }
+    }
 
     #[test]
     fn legal_resp_string_keeps_utf8() {

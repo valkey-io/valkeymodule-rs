@@ -1,10 +1,11 @@
 use lazy_static::lazy_static;
+use std::ffi::CStr;
 use std::sync::Mutex;
 use valkey_module::alloc::ValkeyAlloc;
 use valkey_module::configuration::ConfigurationFlags;
 use valkey_module::{
-    raw, valkey_module, Context, NextArg, NotifyEvent, Status, ValkeyGILGuard, ValkeyResult,
-    ValkeyString, ValkeyValue,
+    raw, valkey_module, CallOptionResp, CallOptionsBuilder, CallResult, Context, NextArg,
+    NotifyEvent, Status, ValkeyError, ValkeyGILGuard, ValkeyResult, ValkeyString, ValkeyValue,
 };
 
 /// Returns its argument after a round trip through `Context::create_string`.
@@ -67,6 +68,54 @@ fn info_field(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
         .map_or(ValkeyValue::Null, Into::into))
 }
 
+/// Runs a script and converts its RESP3 reply.
+fn eval(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
+    let script = args.into_iter().skip(1).next_arg()?;
+    let options = CallOptionsBuilder::new()
+        .resp(CallOptionResp::Resp3)
+        .build();
+    let reply: CallResult = ctx.call_ext("EVAL_RO", &options, &[script.as_slice(), b"0"]);
+    Ok((&reply?).into())
+}
+
+/// Publishes an event as another module can, with a name of any bytes. Returns the event that
+/// `on_event` got.
+fn notify_bytes(ctx: &Context, args: Vec<ValkeyString>) -> ValkeyResult {
+    let mut args = args.into_iter().skip(1);
+    let event = [args.next_arg()?.as_slice(), b"\0"].concat();
+    let event = CStr::from_bytes_with_nul(&event).map_err(|_| ValkeyError::Str("NUL in event"))?;
+    let key = args.next_arg()?;
+    unsafe {
+        raw::RedisModule_NotifyKeyspaceEvent.unwrap()(
+            ctx.get_raw(),
+            NotifyEvent::GENERIC.bits(),
+            event.as_ptr(),
+            key.inner,
+        );
+    }
+    Ok(LAST_EVENT.lock().unwrap().clone().into())
+}
+
+fn on_event(_ctx: &Context, _event_type: NotifyEvent, event: &str, _key: &[u8]) {
+    *LAST_EVENT.lock().unwrap() = event.to_owned();
+}
+
+/// The command name as seen from a context that runs no command.
+fn detached_command_name(_ctx: &Context, _args: Vec<ValkeyString>) -> ValkeyResult {
+    unsafe {
+        let ctx = raw::RedisModule_GetThreadSafeContext.unwrap()(std::ptr::null_mut());
+        let name = Context::new(ctx).current_command_name();
+        raw::RedisModule_FreeThreadSafeContext.unwrap()(ctx);
+        Ok(name?.into())
+    }
+}
+
+fn command_name(ctx: &Context, _args: Vec<ValkeyString>) -> ValkeyResult {
+    ctx.current_command_name().map(Into::into)
+}
+
+static LAST_EVENT: Mutex<String> = Mutex::new(String::new());
+
 lazy_static! {
     static ref CONFIG: ValkeyGILGuard<ValkeyString> =
         ValkeyGILGuard::new(ValkeyString::create(None, ""));
@@ -118,6 +167,13 @@ valkey_module! {
         ["bs.info_section", info_section, "readonly", 0, 0, 0],
         ["bs.info_field", info_field, "readonly", 0, 0, 0],
         [NAMES.lock().unwrap().command, create, "readonly", 0, 0, 0],
+        ["bs.eval", eval, "readonly", 0, 0, 0],
+        ["bs.notify_bytes", notify_bytes, "readonly", 0, 0, 0],
+        ["bs.detached_command_name", detached_command_name, "readonly", 0, 0, 0],
+        [b"bs.\xff".as_slice(), command_name, "readonly", 0, 0, 0],
+    ],
+    event_handlers: [
+        [@GENERIC: on_event],
     ],
     configurations: [
         i64: [],

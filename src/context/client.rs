@@ -134,6 +134,7 @@ impl Context {
         match self.call("CONFIG", &["GET", &config])? {
             ValkeyValue::Array(array) if array.len() == 2 => match &array[1] {
                 ValkeyValue::SimpleString(val) => Ok(ValkeyString::create(None, val.clone())),
+                ValkeyValue::StringBuffer(val) => Ok(ValkeyString::create(None, val.clone())),
                 _ => Err(ValkeyError::Str("Config value is not a string")),
             },
             _ => Err(ValkeyError::Str("Unexpected CONFIG GET response")),
@@ -313,6 +314,27 @@ mod tests {
                     .expect("configured config value should be returned")
                     .as_slice(),
                 b"10"
+            );
+        }
+
+        #[test]
+        fn returns_value_that_is_not_utf8() {
+            let mut context = Context::test();
+            context.expect_call(
+                "CONFIG",
+                &["GET", "requirepass"],
+                ValkeyValue::Array(vec![
+                    ValkeyValue::SimpleString("requirepass".to_owned()),
+                    ValkeyValue::StringBuffer(b"\xff".to_vec()),
+                ]),
+            );
+
+            assert_eq!(
+                context
+                    .config_get("requirepass".to_owned())
+                    .unwrap()
+                    .as_slice(),
+                b"\xff"
             );
         }
 

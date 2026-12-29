@@ -146,6 +146,58 @@ fn test_nul_in_registered_names() -> Result<()> {
     Ok(())
 }
 
+/// A reply that has no `ValkeyValue` is an error, and a string that is not UTF-8 keeps its bytes.
+#[test]
+fn test_replies_of_any_bytes_and_types() -> Result<()> {
+    let server = start_server_with_module("binary_strings")?;
+    let key: &[u8] = b"\xff\xfe";
+    let _: String = glide::cmd("SET").arg(key).arg("v").query(server.client())?;
+    let reply: Vec<u8> = glide::cmd("bs.call")
+        .arg("RANDOMKEY")
+        .query(server.client())?;
+    assert_eq!(reply, key);
+
+    for (script, expected) in [
+        ("return {map={[{double=1.5}]=1}}", "map key"),
+        ("return {set={[{double=1.5}]=true}}", "set element"),
+        ("return {big_number='\\255'}", "big number"),
+        (
+            "return {verbatim_string={string='x', format='\\255\\255\\255'}}",
+            "verbatim format",
+        ),
+    ] {
+        let error = glide::cmd("bs.eval")
+            .arg(script)
+            .query::<Value>(server.client())
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{script}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_event_and_command_names_of_any_bytes() -> Result<()> {
+    let server = start_server_with_module("binary_strings")?;
+    let event: String = glide::cmd("bs.notify_bytes")
+        .arg(b"a\xff")
+        .arg("key")
+        .query(server.client())?;
+    assert_eq!(event, "a\u{fffd}");
+
+    let error = glide::cmd("bs.detached_command_name")
+        .query::<String>(server.client())
+        .unwrap_err();
+    assert!(error.to_string().contains("command is running"), "{error}");
+
+    let error = glide::cmd("EVAL")
+        .arg("return redis.call('bs.\\255')")
+        .arg(0)
+        .query::<String>(server.client())
+        .unwrap_err();
+    assert!(error.to_string().contains("invalid utf-8"), "{error}");
+    Ok(())
+}
+
 #[test]
 fn test_literal_log_messages() -> Result<()> {
     let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;

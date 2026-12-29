@@ -985,6 +985,7 @@ mod tests {
         let mut context = Context::test();
         let expected = ValkeyValue::Array(vec![
             ValkeyValue::SimpleString("value".to_owned()),
+            ValkeyValue::StringBuffer(b"\xff\xfe".to_vec()),
             ValkeyValue::Integer(42),
             ValkeyValue::Bool(true),
             ValkeyValue::Float(1.5),

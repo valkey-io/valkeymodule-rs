@@ -79,7 +79,7 @@ macro_rules! redis_event_handler {
             $event_handler(
                 &context,
                 $crate::NotifyEvent::from_bits_truncate(event_type),
-                event_str.to_str().unwrap(),
+                &*event_str.to_string_lossy(),
                 redis_key,
             );
 
