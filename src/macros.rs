@@ -251,14 +251,9 @@ macro_rules! valkey_module {
             // We use a statically sized buffer to avoid allocating.
             // This is needed since we use a custom allocator that relies on the Valkey allocator,
             // which isn't yet ready at this point.
-            let mut name_buffer = [0; 64];
-            unsafe {
-                std::ptr::copy(
-                    $module_name.as_ptr(),
-                    name_buffer.as_mut_ptr(),
-                    $module_name.len(),
-                );
-            }
+            let Some(name_buffer) = raw::module_name_buffer($module_name.as_ref()) else {
+                return raw::Status::Err as c_int;
+            };
 
             let module_version = $module_version as c_int;
 

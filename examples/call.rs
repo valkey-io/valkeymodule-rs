@@ -1,5 +1,5 @@
 use valkey_module::{
-    valkey_module, BlockedClient, CallOptionResp, CallOptionsBuilder, CallReply, CallResult,
+    raw, valkey_module, BlockedClient, CallOptionResp, CallOptionsBuilder, CallReply, CallResult,
     Context, FutureCallReply, PromiseCallReply, ThreadSafeContext, ValkeyError, ValkeyResult,
     ValkeyString, ValkeyValue,
 };
@@ -114,6 +114,23 @@ fn call_test(ctx: &Context, _: Vec<ValkeyString>) -> ValkeyResult {
     Ok("pass".into())
 }
 
+/// Returns the format and the first 8 bytes of a RESP3 verbatim reply, read with the raw API.
+fn call_verbatim(ctx: &Context, _: Vec<ValkeyString>) -> ValkeyResult {
+    let parts = unsafe {
+        let reply = raw::RedisModule_Call.unwrap()(
+            ctx.get_raw(),
+            c"INFO".as_ptr(),
+            c"3c".as_ptr(),
+            c"server".as_ptr(),
+        );
+        let parts = raw::call_reply_verbatim_string(reply);
+        raw::free_call_reply(reply);
+        parts
+    };
+    let (format, text) = parts.ok_or(ValkeyError::Str("INFO gave no verbatim reply"))?;
+    Ok(vec![format.into_bytes(), text[..8].to_vec()].into())
+}
+
 fn call_blocking_internal(ctx: &Context) -> PromiseCallReply<'static, '_> {
     let call_options = CallOptionsBuilder::new().build_blocking();
     ctx.call_blocking("blpop", &call_options, &["list", "1"])
@@ -170,6 +187,7 @@ valkey_module! {
     data_types: [],
     commands: [
         ["call.test", call_test, "", 0, 0, 0],
+        ["call.verbatim", call_verbatim, "", 0, 0, 0],
         ["call.blocking", call_blocking, "", 0, 0, 0],
         ["call.blocking_from_detached_ctx", call_blocking_from_detach_ctx, "", 0, 0, 0],
     ],
