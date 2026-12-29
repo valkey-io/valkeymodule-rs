@@ -7,7 +7,7 @@ extern crate libc;
 extern crate num_traits;
 
 use std::cmp::Ordering;
-use std::ffi::{c_ulonglong, CStr, CString};
+use std::ffi::{c_ulonglong, CStr};
 use std::os::raw::{c_char, c_double, c_int, c_long, c_longlong, c_void};
 use std::ptr;
 use std::slice;
@@ -20,6 +20,7 @@ use num_traits::FromPrimitive;
 
 use crate::error::Error;
 pub use crate::redisraw::bindings::*;
+use crate::utils::{display_cstring, lookup_cstring};
 use crate::{context::StrCallArgs, Context, ValkeyString};
 use crate::{RedisBuffer, ValkeyError};
 
@@ -547,22 +548,22 @@ where
 {
     assert_eq!(fields.len(), values.len());
 
-    let fields = fields
+    let fields: Vec<ValkeyString> = fields
         .iter()
-        .map(|e| CString::new(e.clone()))
-        .collect::<Result<Vec<CString>, _>>()?;
+        .map(|field| ValkeyString::create(None, field.clone()))
+        .collect();
 
     let mut fi = fields.iter();
     let mut vi = values.iter_mut();
 
     macro_rules! rm {
         () => { unsafe {
-            RedisModule_HashGet.unwrap()(key, REDISMODULE_HASH_CFIELDS as i32,
+            RedisModule_HashGet.unwrap()(key, REDISMODULE_HASH_NONE as i32,
                                          ptr::null::<c_char>())
         }};
         ($($args:expr)*) => { unsafe {
             RedisModule_HashGet.unwrap()(
-                key, REDISMODULE_HASH_CFIELDS as i32,
+                key, REDISMODULE_HASH_NONE as i32,
                 $($args),*,
                 ptr::null::<c_char>()
             )
@@ -570,7 +571,7 @@ where
     }
     macro_rules! f {
         () => {
-            fi.next().unwrap().as_ptr()
+            fi.next().unwrap().inner
         };
     }
     macro_rules! v {
@@ -627,13 +628,13 @@ where
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[inline]
 pub fn hash_set(key: *mut RedisModuleKey, field: &str, value: *mut RedisModuleString) -> Status {
-    let field = CString::new(field).unwrap();
+    let field = ValkeyString::create_from_slice(ptr::null_mut(), field.as_bytes());
 
     unsafe {
         RedisModule_HashSet.unwrap()(
             key,
-            REDISMODULE_HASH_CFIELDS as i32,
-            field.as_ptr(),
+            REDISMODULE_HASH_NONE as i32,
+            field.inner,
             value,
             ptr::null::<c_char>(),
         )
@@ -644,7 +645,7 @@ pub fn hash_set(key: *mut RedisModuleKey, field: &str, value: *mut RedisModuleSt
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[inline]
 pub fn hash_del(key: *mut RedisModuleKey, field: &str) -> Status {
-    let field = CString::new(field).unwrap();
+    let field = ValkeyString::create_from_slice(ptr::null_mut(), field.as_bytes());
 
     // TODO: Add hash_del_multi()
     // Support to pass multiple fields is desired but is complicated.
@@ -653,8 +654,8 @@ pub fn hash_del(key: *mut RedisModuleKey, field: &str) -> Status {
     unsafe {
         RedisModule_HashSet.unwrap()(
             key,
-            REDISMODULE_HASH_CFIELDS as i32,
-            field.as_ptr(),
+            REDISMODULE_HASH_NONE as i32,
+            field.inner,
             REDISMODULE_HASH_DELETE,
             ptr::null::<c_char>(),
         )
@@ -761,15 +762,17 @@ pub fn load_string_buffer(rdb: *mut RedisModuleIO) -> Result<RedisBuffer, Error>
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
+/// Returns [`Status::Err`] for a command name that holds a NUL, as for any unknown command.
 pub fn replicate<'a, T: Into<StrCallArgs<'a>>>(
     ctx: *mut RedisModuleCtx,
     command: &str,
     args: T,
 ) -> Status {
+    let Some(cmd) = lookup_cstring(command) else {
+        return Status::Err;
+    };
     let mut call_args: StrCallArgs = args.into();
     let final_args = call_args.args_mut();
-
-    let cmd = CString::new(command).unwrap();
 
     unsafe {
         RedisModule_Replicate.unwrap()(
@@ -863,7 +866,7 @@ pub fn register_info_function(ctx: *mut RedisModuleCtx, callback: RedisModuleInf
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn add_info_section(ctx: *mut RedisModuleInfoCtx, name: Option<&str>) -> Status {
-    name.map(|n| CString::new(n).unwrap()).map_or_else(
+    name.map(display_cstring).map_or_else(
         || unsafe { RedisModule_InfoAddSection.unwrap()(ctx, ptr::null_mut()).into() },
         |n| unsafe { RedisModule_InfoAddSection.unwrap()(ctx, n.as_ptr()).into() },
     )
@@ -871,7 +874,7 @@ pub fn add_info_section(ctx: *mut RedisModuleInfoCtx, name: Option<&str>) -> Sta
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn add_info_field_str(ctx: *mut RedisModuleInfoCtx, name: &str, content: &str) -> Status {
-    let name = CString::new(name).unwrap();
+    let name = display_cstring(name);
     let content = ValkeyString::create(None, content);
     unsafe { RedisModule_InfoAddFieldString.unwrap()(ctx, name.as_ptr(), content.inner).into() }
 }
@@ -882,7 +885,7 @@ pub fn add_info_field_long_long(
     name: &str,
     value: c_longlong,
 ) -> Status {
-    let name = CString::new(name).unwrap();
+    let name = display_cstring(name);
     unsafe { RedisModule_InfoAddFieldLongLong.unwrap()(ctx, name.as_ptr(), value).into() }
 }
 
@@ -892,19 +895,19 @@ pub fn add_info_field_unsigned_long_long(
     name: &str,
     value: c_ulonglong,
 ) -> Status {
-    let name = CString::new(name).unwrap();
+    let name = display_cstring(name);
     unsafe { RedisModule_InfoAddFieldULongLong.unwrap()(ctx, name.as_ptr(), value).into() }
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn add_info_field_double(ctx: *mut RedisModuleInfoCtx, name: &str, value: c_double) -> Status {
-    let name = CString::new(name).unwrap();
+    let name = display_cstring(name);
     unsafe { RedisModule_InfoAddFieldDouble.unwrap()(ctx, name.as_ptr(), value).into() }
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn add_info_begin_dict_field(ctx: *mut RedisModuleInfoCtx, name: &str) -> Status {
-    let name = CString::new(name).unwrap();
+    let name = display_cstring(name);
     unsafe { RedisModule_InfoBeginDictField.unwrap()(ctx, name.as_ptr()).into() }
 }
 
@@ -934,6 +937,8 @@ pub unsafe fn export_shared_api(
 /// This function is safe to use as it doesn't perform any work with
 /// the [RedisModuleCtx] pointer except for passing it to the valkey server.
 ///
+/// Returns [`Status::Err`], and notifies no one, when `event` holds a NUL.
+///
 /// # Panics
 ///
 /// Panics when the [RedisModule_NotifyKeyspaceEvent] is unavailable.
@@ -943,7 +948,9 @@ pub unsafe fn notify_keyspace_event(
     event: &str,
     keyname: &ValkeyString,
 ) -> Status {
-    let event = CString::new(event).unwrap();
+    let Some(event) = lookup_cstring(event) else {
+        return Status::Err;
+    };
     RedisModule_NotifyKeyspaceEvent.unwrap()(ctx, event_type.bits(), event.as_ptr(), keyname.inner)
         .into()
 }

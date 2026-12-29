@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,172 @@ const EVENT_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 mod utils;
+
+/// Bytes that reach the server by length arrive unchanged, NUL included.
+#[test]
+fn test_nul_in_keys_fields_and_values() -> Result<()> {
+    let server = start_server_with_module("binary_strings")?;
+    let nul: &[u8] = b"a\0b";
+
+    let created: Vec<u8> = glide::cmd("bs.create").arg(nul).query(server.client())?;
+    assert_eq!(created, nul);
+
+    let _: String = glide::cmd("bs.hash_set")
+        .arg("h")
+        .arg(nul)
+        .arg("v")
+        .query(server.client())?;
+    let fields: Vec<Vec<u8>> = glide::cmd("HKEYS").arg("h").query(server.client())?;
+    assert_eq!(fields, [nul]);
+    let value: String = glide::cmd("bs.hash_get")
+        .arg("h")
+        .arg(nul)
+        .query(server.client())?;
+    assert_eq!(value, "v");
+
+    // Only the exact field is deleted.
+    let _: i64 = glide::cmd("HSET")
+        .arg("h")
+        .arg("a")
+        .arg("kept")
+        .query(server.client())?;
+    let _: String = glide::cmd("bs.hash_del")
+        .arg("h")
+        .arg(nul)
+        .query(server.client())?;
+    let fields: Vec<String> = glide::cmd("HKEYS").arg("h").query(server.client())?;
+    assert_eq!(fields, ["a"]);
+    Ok(())
+}
+
+/// A name the server takes as a C string cannot hold a NUL: it is unknown, never cut short to the
+/// valid name before the NUL.
+#[test]
+fn test_nul_in_names_is_unknown() -> Result<()> {
+    let server = start_server_with_module("binary_strings")?;
+
+    let error = glide::cmd("bs.call")
+        .arg(b"PING\0x")
+        .query::<String>(server.client())
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown command"), "{error}");
+
+    const OK: i64 = 0;
+    const ERR: i64 = 1;
+    for (command, name, expected) in [
+        ("bs.replicate", b"PING".as_slice(), OK),
+        ("bs.replicate", b"PING\0x".as_slice(), ERR),
+        ("bs.notify", b"event".as_slice(), OK),
+        ("bs.notify", b"event\0x".as_slice(), ERR),
+    ] {
+        let status: i64 = glide::cmd(command)
+            .arg(name)
+            .arg("key")
+            .query(server.client())?;
+        assert_eq!(status, expected, "{command} {name:?}");
+    }
+    for (command, name) in [
+        ("bs.info_section", b"server\0x".as_slice()),
+        ("bs.info_field", b"redis_version\0x".as_slice()),
+    ] {
+        let value: Option<String> = glide::cmd(command).arg(name).query(server.client())?;
+        assert_eq!(value, None, "{command}");
+    }
+    Ok(())
+}
+
+/// The server never gets a registered name or default that ends at its first NUL. A command fails
+/// the load; a configuration is left out.
+#[test]
+fn test_nul_in_registered_names() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("hello", &["--logfile", "server.log"])?;
+    let module = get_module_path("binary_strings")?;
+    for (args, loads, limit) in [
+        (["command", "bs.new\0x"].as_slice(), false, None),
+        (["command", "bs.new"].as_slice(), true, Some("1")),
+        (["config", "limit\0x", "1"].as_slice(), true, None),
+        (["config", "limit", "1\0x"].as_slice(), true, None),
+        (["config", "limit", "1"].as_slice(), true, Some("1")),
+    ] {
+        let mut load = glide::cmd("MODULE");
+        load.arg("LOAD").arg(&module);
+        for arg in args {
+            load.arg(*arg);
+        }
+        let result = load.query::<String>(server.client());
+        assert_eq!(result.is_ok(), loads, "{args:?}: {result:?}");
+        let registered: HashMap<String, String> = glide::cmd("CONFIG")
+            .arg("GET")
+            .arg("binary_strings.*")
+            .query(server.client())?;
+        let expected = limit.map(|value| ("binary_strings.limit".to_owned(), value.to_owned()));
+        assert_eq!(registered, expected.into_iter().collect(), "{args:?}");
+        if loads {
+            if let ["command", name] = args {
+                let echo: String = glide::cmd(name).arg("x").query(server.client())?;
+                assert_eq!(echo, "x");
+            }
+            let _: String = glide::cmd("MODULE")
+                .arg("UNLOAD")
+                .arg("binary_strings")
+                .query(server.client())?;
+        }
+    }
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    for error in [
+        r#"The configuration "limit\0x" is not registered"#,
+        r#"The configuration "limit" is not registered"#,
+    ] {
+        assert!(log.contains(error), "{error} is not in the log:\n{log}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_literal_log_messages() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("SAVE").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    for expected in [
+        "ordinary logger: 100%% complete",
+        "persistence logger: 100%% complete",
+    ] {
+        assert!(
+            log.contains(expected),
+            "missing {expected:?} in server log:\n{log}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_literal_log_nuls() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("logging.nuls").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    assert!(
+        log.lines()
+            .any(|line| line.ends_with(r"<logging> \0left\0right\0")),
+        "unexpected server log:\n{log}"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_literal_printf_directives() -> Result<()> {
+    let server = utils::start_server_with_module_and_args("logging", &["--logfile", "server.log"])?;
+    let _: String = glide::cmd("logging.format_string").query(server.client())?;
+
+    let log = std::fs::read_to_string(server.data_dir().join("server.log"))?;
+    assert!(
+        log.lines()
+            .any(|line| line.ends_with("<logging> k_%s_%s_%s_%s_%s_%s")),
+        "unexpected server log:\n{log}"
+    );
+    Ok(())
+}
 
 #[test]
 fn test_hello() -> Result<()> {

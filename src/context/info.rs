@@ -1,6 +1,7 @@
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::ptr::{self, NonNull};
 
+use crate::utils::display_cstring;
 use crate::Context;
 use crate::{raw, ValkeyString};
 
@@ -22,13 +23,15 @@ impl ServerInfo {
     /// `GetServerInfo` and `FreeServerInfo`.
     #[must_use]
     pub fn new(section: &str) -> Self {
-        let section = CString::new(section).unwrap();
-        let inner =
-            unsafe { raw::RedisModule_GetServerInfo.unwrap()(ptr::null_mut(), section.as_ptr()) };
-        Self {
-            ctx: ptr::null_mut(),
-            inner,
-        }
+        Self::with_context(ptr::null_mut(), section)
+    }
+
+    /// A NUL in a section or field name is written as in the `add_info_*` functions, so the names
+    /// match after the prefix that the server adds.
+    fn with_context(ctx: *mut raw::RedisModuleCtx, section: &str) -> Self {
+        let section = display_cstring(section);
+        let inner = unsafe { raw::RedisModule_GetServerInfo.unwrap()(ctx, section.as_ptr()) };
+        Self { ctx, inner }
     }
 
     /// Returns a field value as a `ValkeyString`.
@@ -37,7 +40,7 @@ impl ServerInfo {
     /// available, the returned `ValkeyString` will not be registered with the
     /// auto memory mechanism, but Rust's `Drop` ensures proper cleanup.
     pub fn field(&self, field: &str) -> Option<ValkeyString> {
-        let field = CString::new(field).unwrap();
+        let field = display_cstring(field);
         let value = unsafe {
             raw::RedisModule_ServerInfoGetField.unwrap()(self.ctx, self.inner, field.as_ptr())
         };
@@ -53,7 +56,7 @@ impl ServerInfo {
     /// The returned string borrows from the `ServerInfo` data and is valid
     /// for the lifetime of this `ServerInfo`.
     pub fn field_c(&self, field: &str) -> Option<&str> {
-        let field = CString::new(field).unwrap();
+        let field = display_cstring(field);
         let value =
             unsafe { raw::RedisModule_ServerInfoGetFieldC.unwrap()(self.inner, field.as_ptr()) };
         if value.is_null() {
@@ -65,7 +68,7 @@ impl ServerInfo {
 
     /// Returns a field value as a signed integer. Does not require a context.
     pub fn field_signed(&self, field: &str) -> Option<i64> {
-        let field = CString::new(field).unwrap();
+        let field = display_cstring(field);
         let mut err: std::os::raw::c_int = 0;
         let value = unsafe {
             raw::RedisModule_ServerInfoGetFieldSigned.unwrap()(self.inner, field.as_ptr(), &mut err)
@@ -79,7 +82,7 @@ impl ServerInfo {
 
     /// Returns a field value as an unsigned integer. Does not require a context.
     pub fn field_unsigned(&self, field: &str) -> Option<u64> {
-        let field = CString::new(field).unwrap();
+        let field = display_cstring(field);
         let mut err: std::os::raw::c_int = 0;
         let value = unsafe {
             raw::RedisModule_ServerInfoGetFieldUnsigned.unwrap()(
@@ -97,7 +100,7 @@ impl ServerInfo {
 
     /// Returns a field value as a double. Does not require a context.
     pub fn field_double(&self, field: &str) -> Option<f64> {
-        let field = CString::new(field).unwrap();
+        let field = display_cstring(field);
         let mut err: std::os::raw::c_int = 0;
         let value = unsafe {
             raw::RedisModule_ServerInfoGetFieldDouble.unwrap()(self.inner, field.as_ptr(), &mut err)
@@ -113,17 +116,6 @@ impl ServerInfo {
 impl Context {
     #[must_use]
     pub fn server_info(&self, section: &str) -> ServerInfo {
-        let section = CString::new(section).unwrap();
-        let server_info = unsafe {
-            raw::RedisModule_GetServerInfo.unwrap()(
-                self.ctx,         // ctx
-                section.as_ptr(), // section
-            )
-        };
-
-        ServerInfo {
-            ctx: self.ctx,
-            inner: server_info,
-        }
+        ServerInfo::with_context(self.ctx, section)
     }
 }

@@ -1,9 +1,11 @@
 use crate::raw;
-use std::ffi::CString;
+use crate::utils::display_cstring;
+use std::ffi::CStr;
 use std::ptr;
 use strum_macros::AsRefStr;
 
 const NOT_INITIALISED_MESSAGE: &str = "Valkey module hasn't been initialised.";
+const LOG_MESSAGE_FORMAT: &CStr = c"%s";
 
 /// [ValkeyLogLevel] is a level of logging which can be used when
 /// logging with Redis. See [raw::RedisModule_Log] and the official
@@ -28,6 +30,7 @@ impl From<log::Level> for ValkeyLogLevel {
     }
 }
 
+/// Passes message text as data, so printf directives are logged literally.
 pub(crate) fn log_internal<L: Into<ValkeyLogLevel>>(
     ctx: *mut raw::RedisModuleCtx,
     level: L,
@@ -37,34 +40,42 @@ pub(crate) fn log_internal<L: Into<ValkeyLogLevel>>(
         return;
     }
 
-    let level = CString::new(level.into().as_ref()).unwrap();
-    let fmt = CString::new(message).unwrap();
+    let level = display_cstring(level.into().as_ref());
+    let message = display_cstring(message);
     unsafe {
-        raw::RedisModule_Log.expect(NOT_INITIALISED_MESSAGE)(ctx, level.as_ptr(), fmt.as_ptr())
+        raw::RedisModule_Log.expect(NOT_INITIALISED_MESSAGE)(
+            ctx,
+            level.as_ptr(),
+            LOG_MESSAGE_FORMAT.as_ptr(),
+            message.as_ptr(),
+        )
     }
 }
 
-/// This function should be used when a callback is returning a critical error
-/// to the caller since cannot load or save the data for some critical reason.
+/// This function should be used when a callback returns a critical error because
+/// it cannot load or save data. The message is logged literally; printf
+/// directives are not evaluated.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn log_io_error(io: *mut raw::RedisModuleIO, level: ValkeyLogLevel, message: &str) {
     if cfg!(any(test, feature = "test-shims")) {
         return;
     }
-    let level = CString::new(level.as_ref()).unwrap();
-    let fmt = CString::new(message).unwrap();
+    let level = display_cstring(level.as_ref());
+    let message = display_cstring(message);
     unsafe {
         raw::RedisModule_LogIOError.expect(NOT_INITIALISED_MESSAGE)(
             io,
             level.as_ptr(),
-            fmt.as_ptr(),
+            LOG_MESSAGE_FORMAT.as_ptr(),
+            message.as_ptr(),
         )
     }
 }
 
 /// Log a message to the Valkey log with the given log level, without
 /// requiring a context. This prevents Valkey from including the module
-/// name in the logged message.
+/// name in the logged message. Message text is logged literally; printf
+/// directives are not evaluated.
 pub fn log<T: AsRef<str>>(level: ValkeyLogLevel, message: T) {
     log_internal(ptr::null_mut(), level, message.as_ref());
 }

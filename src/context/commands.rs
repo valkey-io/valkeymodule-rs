@@ -1,4 +1,5 @@
 use crate::raw;
+use crate::utils::{display_cstring, registration_cstring};
 use crate::Context;
 use crate::Status;
 use crate::ValkeyError;
@@ -152,8 +153,8 @@ impl From<&BeginSearch>
                 },
             ),
             BeginSearch::Keyword(keyword_spec) => {
-                let keyword = CString::new(keyword_spec.keyword.as_str())
-                    .unwrap()
+                let keyword = registration_cstring(keyword_spec.keyword.as_str())
+                    .expect("the key spec keyword holds a NUL")
                     .into_raw();
                 (
                     raw::RedisModuleKeySpecBeginSearchType_REDISMODULE_KSPEC_BS_KEYWORD,
@@ -297,7 +298,7 @@ impl From<&KeySpec> for raw::RedisModuleCommandKeySpec {
             notes: value
                 .notes
                 .as_ref()
-                .map(|v| CString::new(v.as_str()).unwrap().into_raw())
+                .map(|v| display_cstring(v).into_raw())
                 .unwrap_or(ptr::null_mut()),
             flags: value.flags.bits() as u64,
             begin_search_type,
@@ -370,9 +371,15 @@ api! {[
     fn register_commands_internal(ctx: &Context) -> Result<(), ValkeyError> {
         COMMANDS_LIST.iter().try_for_each(|command| {
             let command_info = command()?;
-            let name: CString = CString::new(command_info.name.as_str()).unwrap();
+            let name = registration_cstring(command_info.name.as_str())?;
             let flags = command_info.flags.as_deref().unwrap_or("").to_owned();
-            let flags = CString::new(flags).map_err(|e| ValkeyError::String(e.to_string()))?;
+            let flags = registration_cstring(flags.as_str())?;
+            // The server compares a keyword with the arguments of a command.
+            for spec in &command_info.key_spec {
+                if let BeginSearch::Keyword(spec) = &spec.begin_search {
+                    registration_cstring(spec.keyword.as_str())?;
+                }
+            }
 
             if unsafe {
                 RedisModule_CreateCommand(
@@ -405,23 +412,19 @@ api! {[
             let summary = command_info
                 .summary
                 .as_ref()
-                .map(|v| Some(CString::new(v.as_str()).unwrap()))
-                .unwrap_or(None);
+                .map(|v| display_cstring(v));
             let complexity = command_info
                 .complexity
                 .as_ref()
-                .map(|v| Some(CString::new(v.as_str()).unwrap()))
-                .unwrap_or(None);
+                .map(|v| display_cstring(v));
             let since = command_info
                 .since
                 .as_ref()
-                .map(|v| Some(CString::new(v.as_str()).unwrap()))
-                .unwrap_or(None);
+                .map(|v| display_cstring(v));
             let tips = command_info
                 .tips
                 .as_ref()
-                .map(|v| Some(CString::new(v.as_str()).unwrap()))
-                .unwrap_or(None);
+                .map(|v| display_cstring(v));
 
             let key_specs = get_redis_key_spec(command_info.key_spec);
 

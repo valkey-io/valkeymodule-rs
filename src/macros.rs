@@ -12,8 +12,13 @@ macro_rules! redis_command {
             $command_acl_categories:expr
         )?
         ) => {{
-        let name = CString::new($command_name).unwrap();
-        let flags = CString::new($command_flags).unwrap();
+        let (Ok(name), Ok(flags)) = (
+            $crate::registration_cstring($command_name),
+            $crate::registration_cstring($command_flags),
+        ) else {
+            $crate::Context::new($ctx).log_warning("A command name or its flags hold a NUL byte");
+            return $crate::raw::Status::Err as c_int;
+        };
         /////////////////////
         extern "C" fn __do_command(
             ctx: *mut $crate::raw::RedisModuleCtx,
@@ -43,7 +48,11 @@ macro_rules! redis_command {
 
         $(
             let context = $crate::Context::new($ctx);
-            let acl_categories_to_add = CString::new($command_acl_categories).unwrap();
+            let Ok(acl_categories_to_add) = $crate::registration_cstring($command_acl_categories)
+            else {
+                context.log_warning("The ACL categories of a command hold a NUL byte");
+                return $crate::raw::Status::Err as c_int;
+            };
             #[cfg(feature = "min-valkey-compatibility-version-8-0")]
             context.set_acl_category(name.as_ptr(), acl_categories_to_add.as_ptr());
         )?

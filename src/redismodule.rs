@@ -1,5 +1,4 @@
 use std::borrow::Borrow;
-use std::ffi::CString;
 use std::fmt::Display;
 use std::ops::Deref;
 use std::os::raw::{c_char, c_int, c_void};
@@ -151,15 +150,10 @@ impl ValkeyString {
         }
     }
 
-    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    /// Creates a string holding exactly the bytes of `s`, NUL bytes included.
     pub fn create<T: Into<Vec<u8>>>(ctx: Option<NonNull<raw::RedisModuleCtx>>, s: T) -> Self {
         let ctx = ctx.map_or(std::ptr::null_mut(), |v| v.as_ptr());
-        let str = CString::new(s).unwrap();
-        let inner = unsafe {
-            raw::RedisModule_CreateString.unwrap()(ctx, str.as_ptr(), str.as_bytes().len())
-        };
-
-        Self { ctx, inner }
+        Self::create_from_slice(ctx, &s.into())
     }
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
